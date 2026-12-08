@@ -1,4 +1,5 @@
 import { ProblemLibrary } from "./ProblemLibrary";
+import { ContestDetailsEditor } from "./ContestDetailsEditor";
 import { ContestParticipationPanel } from "./ContestParticipationPanel";
 import { PersonalNotePanel } from "./PersonalNotePanel";
 import { NotePromptPanel } from "./NotePromptPanel";
@@ -88,10 +89,6 @@ import {
   createContestLibraryYear,
   renameContestLibraryYear,
   deleteContestLibraryYear,
-  listContestLibraryPlacements,
-  createContestLibraryPlacement,
-  updateContestLibraryPlacement,
-  removeContestLibraryPlacement,
   listContestLibraryContests,
   getCanonicalProblemDetail,
   getCanonicalStatementAssets,
@@ -446,7 +443,7 @@ export function NormalAppShell({
         {route.kind === "normal" ? (
           <NormalPageContent navigate={navigate} page={route.page} workspace={workspace} />
         ) : route.kind === "contestDetail" ? (
-          <ContestDetail contestId={route.contestId} navigate={navigate} />
+          <ContestDetail key={route.contestId} contestId={route.contestId} navigate={navigate} />
         ) : route.kind === "problemDetail" ? (
           <ProblemDetail contestId={route.contestId} index={route.index} navigate={navigate} />
         ) : route.kind === "canonicalProblemDetail" ? (
@@ -1870,7 +1867,9 @@ function ContestBookPrototype({ item, navigate }: { item: ContestShelfItemDto; n
             <span className="contest-book__round-label">{t("contest.round")}</span>
             <span className="contest-book__round-number">{coverTitle.roundNumber}</span>
           </strong> : <strong className="contest-book__title contest-book__title--fallback">{title}</strong>}
-          <span className="contest-book__placements">{placements.length > 0 ? placements.map(contestPlacementMetadata) : t("contest.needsRepair")}</span>
+          <span className="contest-book__placements">{item.archiveYear != null
+            ? <span data-taxonomy-field="year">{item.archiveYear}</span>
+            : placements.length > 0 ? placements.map(contestPlacementMetadata) : "年份未填写"}</span>
           {statusBadges.length > 0 ? <span aria-label="比赛状态" className="contest-book__statuses">{statusBadges}</span> : null}
           {coverTitle.subtitle ? <span className="contest-book__subtitle">{coverTitle.subtitle}</span> : null}
           <span className="contest-book__footer">
@@ -2566,8 +2565,12 @@ function ContestLibraryPage({ navigate }: { navigate: Navigate }) {
   const deleteSeriesFamily = families?.find((item) => item.familyId === managedSeriesFamilyId) ?? null;
   const deleteYearItem = yearEntities.find((item) => item.yearId === deleteYearTarget) ?? null;
   const availableYears = [...yearEntities, ...years.filter((year) => !yearEntities.some((item) => item.yearId === year.yearId))].sort((a, b) => b.value - a.value);
-  const visibleItems = items && familyId === null && yearFilter.kind === "exact"
-    ? items.filter((item) => item.placements?.some((placement) => placement.yearId === yearFilter.yearId))
+  const selectedYearId = yearFilter.kind === "exact" ? yearFilter.yearId : null;
+  const selectedYear = availableYears.find((year) => year.yearId === selectedYearId);
+  const visibleItems = items && familyId === null && selectedYearId !== null
+    ? items.filter((item) => item.archiveYear != null
+        ? item.archiveYear === selectedYear?.value
+        : item.placements?.some((placement) => placement.yearId === selectedYearId))
     : items;
   const deleteDialogOpen = deleteFamilyTarget !== null || deleteSeriesTarget !== null || deleteYearTarget !== null;
 
@@ -2579,6 +2582,12 @@ function ContestLibraryPage({ navigate }: { navigate: Navigate }) {
         <div className="contest-library-navigation__header"><div><p className="eyebrow">{t("contest.browse")}</p><h2>{t("contest.archiveEyebrow")}</h2></div><label>{t("contest.archiveStatus")}<select value={archiveFilter} onChange={(event) => setArchiveFilter(event.currentTarget.value as ContestLibraryArchiveFilterDto)}><option value="active">{t("contest.activeContests")}</option><option value="archived">{t("contest.archivedContests")}</option><option value="all">{t("contest.allContests")}</option></select></label></div>
         <div className="contest-library-navigation__levels">
           <div className="taxonomy-filter-group">
+            <div className="taxonomy-filter-group__header"><span className="filter-label">{t("contest.year")}</span><button aria-label={t("contest.manageYear")} className="text-button taxonomy-manage-trigger" onClick={() => openManagementDialog("year")} ref={yearManageTriggerRef} type="button">{t("contest.edit")}</button></div>
+            <div className="filter-options"><button aria-pressed={yearFilter.kind === "any"} className={yearFilter.kind === "any" ? "filter-option filter-option--selected" : "filter-option"} onClick={() => setYearFilter({ kind: "any" })} type="button">全部年份</button>{availableYears.map((year) => <button aria-pressed={selectedYearId === year.yearId} className={selectedYearId === year.yearId ? "filter-option filter-option--selected" : "filter-option"} key={year.yearId} onClick={() => setYearFilter({ kind: "exact", yearId: year.yearId })} type="button">{year.value}</button>)}<button aria-label={t("contest.createYear")} className="filter-option filter-option--create" onClick={() => openCreationDialog("year")} ref={yearCreateTriggerRef} type="button"><span aria-hidden="true">+</span></button></div>
+          </div>
+          <details className="contest-legacy-filters" onToggle={(event) => { if (!event.currentTarget.open && familyId !== null) selectFamily(null); }}>
+            <summary>分类与系列</summary>
+            <div className="taxonomy-filter-group">
             <div className="taxonomy-filter-group__header"><span className="filter-label">{t("contest.family")}</span><button aria-label={t("contest.manageFamily")} className="text-button taxonomy-manage-trigger" onClick={() => openManagementDialog("category")} ref={categoryManageTriggerRef} type="button">{t("contest.edit")}</button></div>
             <div className="filter-options"><button className={familyId === null ? "filter-option filter-option--selected" : "filter-option"} onClick={() => selectFamily(null)} type="button">{t("contest.allContests")}</button>{families?.map((family) => <button className={familyId === family.familyId ? "filter-option filter-option--selected" : "filter-option"} key={family.familyId} onClick={() => selectFamily(family.familyId)} type="button">{family.displayName}</button>)}<button aria-label={t("contest.createFamily")} className="filter-option filter-option--create" onClick={() => openCreationDialog("category")} ref={categoryCreateTriggerRef} type="button"><span aria-hidden="true">+</span></button></div>
           </div>
@@ -2586,10 +2595,7 @@ function ContestLibraryPage({ navigate }: { navigate: Navigate }) {
             <div className="taxonomy-filter-group__header"><span className="filter-label">{t("contest.series")}</span><button aria-label={t("contest.manageSeries")} className="text-button taxonomy-manage-trigger" onClick={() => openManagementDialog("series")} ref={seriesManageTriggerRef} type="button">{t("contest.edit")}</button></div>
             <div className="filter-options"><button className={seriesFilter.kind === "any" ? "filter-option filter-option--selected" : "filter-option"} onClick={() => selectSeries({ kind: "any" })} type="button">{t("contest.allSeries")}</button>{series.map((item) => <button className={seriesFilter.kind === "exact" && seriesFilter.seriesId === item.seriesId ? "filter-option filter-option--selected" : "filter-option"} key={item.seriesId} onClick={() => selectSeries({ kind: "exact", seriesId: item.seriesId })} type="button">{item.displayName}</button>)}<button aria-label={t("contest.createSeries")} className="filter-option filter-option--create" onClick={() => openCreationDialog("series")} ref={seriesCreateTriggerRef} type="button"><span aria-hidden="true">+</span></button></div>
           </div>
-          <div className="taxonomy-filter-group">
-            <div className="taxonomy-filter-group__header"><span className="filter-label">{t("contest.year")}</span><button aria-label={t("contest.manageYear")} className="text-button taxonomy-manage-trigger" onClick={() => openManagementDialog("year")} ref={yearManageTriggerRef} type="button">{t("contest.edit")}</button></div>
-            <div className="filter-options"><button className={yearFilter.kind === "any" ? "filter-option filter-option--selected" : "filter-option"} onClick={() => setYearFilter({ kind: "any" })} type="button">全部年份</button>{availableYears.map((year) => <button className={yearFilter.kind === "exact" && yearFilter.yearId === year.yearId ? "filter-option filter-option--selected" : "filter-option"} key={year.yearId} onClick={() => setYearFilter({ kind: "exact", yearId: year.yearId })} type="button">{year.value}</button>)}<button aria-label={t("contest.createYear")} className="filter-option filter-option--create" onClick={() => openCreationDialog("year")} ref={yearCreateTriggerRef} type="button"><span aria-hidden="true">+</span></button></div>
-          </div>
+          </details>
         </div>
         {families === null && !failed ? <p aria-busy="true">{t("contest.loading")}</p> : null}
         {managementMessage && !deleteDialogOpen ? <p aria-live="polite" className="error-message">{managementMessage}</p> : null}
@@ -2787,107 +2793,6 @@ function ProblemIndex({ navigate }: { navigate: Navigate }) {
   );
 }
 
-function ContestPlacementPanel({
-  contestId,
-  placements,
-  error,
-  editor,
-  busy,
-  onRetry,
-  onEdit,
-  onSaved,
-  onBusy,
-}: {
-  contestId: number;
-  placements: ContestLibraryPlacementDto[] | null;
-  error: string | null;
-  editor: ContestLibraryPlacementDto | "new" | null;
-  busy: boolean;
-  onRetry: () => void;
-  onEdit: (value: ContestLibraryPlacementDto | "new" | null) => void;
-  onSaved: () => void;
-  onBusy: (value: boolean) => void;
-}) {
-  const [families, setFamilies] = useState<ContestLibraryFamilyDto[]>([]);
-  const [series, setSeries] = useState<ContestLibrarySeriesDto[]>([]);
-  const [familyId, setFamilyId] = useState(0);
-  const [seriesId, setSeriesId] = useState<number | null>(null);
-  const [yearId, setYearId] = useState<number | null>(null);
-  const [yearEntities, setYearEntities] = useState<ContestLibraryYearDto[]>([]);
-  const [ordinal, setOrdinal] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<ContestLibraryPlacementDto | null>(null);
-  const removeButtonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const seriesRequest = useRef(0);
-
-  useEffect(() => {
-    if (editor === null) return;
-    let active = true;
-    listContestLibraryFamilies().then((next) => {
-      if (!active) return;
-      setFamilies(next);
-      const nextFamily = editor === "new" ? next[0]?.familyId ?? 0 : editor.familyId;
-      setFamilyId(nextFamily);
-      setSeriesId(editor === "new" ? null : editor.seriesId);
-      setYearId(editor === "new" ? null : editor.yearId);
-      setOrdinal(editor === "new" || editor.ordinal === null ? "" : String(editor.ordinal));
-      setSeries([]);
-      const request = ++seriesRequest.current;
-      if (nextFamily > 0) listContestLibrarySeries(nextFamily)
-        .then((rows) => { if (active && request === seriesRequest.current) setSeries(rows); })
-        .catch((cause) => { if (active && request === seriesRequest.current) setFormError(contestLibraryErrorMessage(cause)); });
-    }).catch((cause) => { if (active) setFormError(contestLibraryErrorMessage(cause)); });
-    listContestLibraryYearEntities().then((rows) => { if (active) setYearEntities(rows); }).catch(() => {});
-    return () => { active = false; };
-  }, [editor]);
-
-  useEffect(() => {
-    if (!removeTarget) return;
-    const dialog = dialogRef.current;
-    dialog?.querySelector<HTMLElement>("button")?.focus();
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setRemoveTarget(null); queueMicrotask(() => removeButtonRef.current?.focus()); }
-    };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [removeTarget]);
-
-  const changeFamily = (next: number) => {
-    setFamilyId(next); setSeriesId(null); setSeries([]); setFormError(null);
-    const request = ++seriesRequest.current;
-    if (next > 0) listContestLibrarySeries(next).then((rows) => { if (request === seriesRequest.current) setSeries(rows); }).catch((cause) => { if (request === seriesRequest.current) setFormError(contestLibraryErrorMessage(cause)); });
-  };
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); if (busy || familyId <= 0) return;
-    onBusy(true); setFormError(null);
-    try {
-      const values = { familyId, seriesId, yearId, ordinal: ordinal === "" ? null : Number(ordinal) };
-      if (editor === "new") await createContestLibraryPlacement({ contestId, ...values });
-      else if (editor) await updateContestLibraryPlacement({ placementId: editor.placementId, ...values });
-      onSaved();
-    } catch (cause) { setFormError(contestLibraryErrorMessage(cause)); }
-    finally { onBusy(false); }
-  };
-  const remove = async () => {
-    if (!removeTarget || busy) return;
-    onBusy(true); setFormError(null);
-    try { await removeContestLibraryPlacement(removeTarget.placementId); setRemoveTarget(null); onSaved(); }
-    catch (cause) { setFormError(contestLibraryErrorMessage(cause)); }
-    finally { onBusy(false); }
-  };
-
-  return <section className="content-panel contest-placement-panel" aria-label={t("contest.placementsAria")}>
-    <div className="contest-placement-panel__header"><div><h2>{t("contest.placements")}</h2><p>{t("contest.placementsDescription")}</p></div><button className="primary-action" onClick={() => onEdit("new")} type="button">{t("contest.addPlacement")}</button></div>
-    {error ? <div role="alert"><p>{error}</p><button className="secondary-action" onClick={onRetry} type="button">{t("common.retry")}</button></div> : null}
-    {placements === null && !error ? <p aria-busy="true">{t("contest.loadingPlacements")}</p> : null}
-    {placements?.length === 0 ? <p className="safe-note">{t("contest.noPlacement")}</p> : null}
-    {placements?.length ? <ul className="placement-list">{placements.map((item) => <li key={item.placementId}><div><strong>{item.familyName}</strong><span>{item.seriesName === null || item.year === null ? t("contest.needsRepair") : `${item.seriesName} \u00b7 ${item.year}${item.ordinal === null ? "" : ` \u00b7 #${String(item.ordinal).padStart(2, "0")}`}`}</span></div><div className="action-row"><button className="secondary-action" onClick={() => onEdit(item)} type="button">{t("contest.edit")}</button><button className="danger-action" onClick={() => setRemoveTarget(item)} ref={removeButtonRef} type="button">{t("contest.removePlacement")}</button></div></li>)}</ul> : null}
-    {editor ? <form className="placement-form" onSubmit={submit}><h3>{editor === "new" ? t("contest.addPlacementTitle") : t("contest.editPlacementTitle")}</h3><label>{t("contest.family")}<select disabled={busy} onChange={(event) => changeFamily(Number(event.currentTarget.value))} required value={familyId}>{families.map((family) => <option key={family.familyId} value={family.familyId}>{family.displayName}</option>)}</select></label><label>{t("contest.series")}<select disabled={busy} onChange={(event) => setSeriesId(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))} required value={seriesId ?? ""}><option value="">{t("contest.selectSeries")}</option>{series.map((item) => <option key={item.seriesId} value={item.seriesId}>{item.displayName}</option>)}</select></label><label>{t("contest.year")}<select disabled={busy} onChange={(event) => setYearId(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))} required value={yearId ?? ""}><option value="">{t("contest.selectYear")}</option>{yearEntities.map((item) => <option key={item.yearId} value={item.yearId}>{item.value}</option>)}</select></label><label>{t("contest.ordinal")}<input disabled={busy} inputMode="numeric" min="1" onChange={(event) => setOrdinal(event.currentTarget.value)} placeholder={t("contest.optional")} type="number" value={ordinal} /></label>{formError ? <p className="error-message" role="alert">{formError}</p> : null}<div className="action-row"><button className="primary-action" disabled={busy || familyId <= 0 || seriesId === null || yearId === null} type="submit">{busy ? t("contest.saving") : t("contest.savePlacement")}</button><button className="secondary-action" disabled={busy} onClick={() => onEdit(null)} type="button">{t("common.cancel")}</button></div></form> : null}
-    {removeTarget ? <div className="modal-backdrop"><div aria-describedby="remove-placement-description" aria-labelledby="remove-placement-title" aria-modal="true" ref={dialogRef} role="dialog"><h2 id="remove-placement-title">{t("contest.removePlacementQuestion")}</h2><p id="remove-placement-description">{t("contest.removePlacementDescription", { family: removeTarget.familyName })}</p><div className="action-row"><button className="danger-action" disabled={busy} onClick={() => void remove()} type="button">{t("contest.removePlacement")}</button><button className="secondary-action" disabled={busy} onClick={() => { setRemoveTarget(null); queueMicrotask(() => removeButtonRef.current?.focus()); }} type="button">{t("common.cancel")}</button></div></div></div> : null}
-  </section>;
-}
-
 function ContestDetail({ contestId, navigate }: { contestId: number; navigate: Navigate }) {
   const [showLibrarySelection, setShowLibrarySelection] = useState(false);
   const headingRef = useRouteFocus<HTMLHeadingElement>();
@@ -2903,16 +2808,8 @@ function ContestDetail({ contestId, navigate }: { contestId: number; navigate: N
   const [analysisBusy, setAnalysisBusy] = useState(false);
   const [deletePreview, setDeletePreview] = useState<ContestDeletePreviewDto | null>(null);
   const [managing, setManaging] = useState(false);
-  const [placements, setPlacements] = useState<ContestLibraryPlacementDto[] | null>(null);
-  const [placementError, setPlacementError] = useState<string | null>(null);
-  const [placementEditor, setPlacementEditor] = useState<ContestLibraryPlacementDto | "new" | null>(null);
-  const [placementBusy, setPlacementBusy] = useState(false);
-  const loadPlacements = () => {
-    setPlacementError(null);
-    listContestLibraryPlacements(contestId).then(setPlacements).catch((error) => setPlacementError(contestLibraryErrorMessage(error)));
-  };
-  useEffect(() => { getContestDetail(contestId).then(setDetail).catch(() => setFailed(true)); loadPlacements(); }, [contestId]);
-  useEffect(() => { if (detail) headingRef.current?.focus(); }, [detail]);
+  useEffect(() => { getContestDetail(contestId).then(setDetail).catch(() => setFailed(true)); }, [contestId]);
+  useEffect(() => { if (detail?.contestId === contestId) headingRef.current?.focus(); }, [contestId, detail?.contestId, headingRef]);
   if (failed) return <section className="empty-state" role="alert"><h1 ref={headingRef} tabIndex={-1}>{t("contest.detailUnavailable")}</h1><p>{t("contest.detailUnavailableDescription")}</p></section>;
   if (!detail) return <section className="empty-state" aria-busy="true"><h1 ref={headingRef} tabIndex={-1}>{t("contest.loadingDetail")}</h1></section>;
   const submitFacts = async (event: FormEvent<HTMLFormElement>) => {
@@ -2950,8 +2847,10 @@ function ContestDetail({ contestId, navigate }: { contestId: number; navigate: N
     <PageHeader eyebrow="M7 · 比赛事实" headingRef={headingRef} title={detail.title} />
     <button className="secondary-action" type="button" onClick={() => setShowLibrarySelection(true)}>选择比赛题加入我的题库</button>
     {showLibrarySelection ? <ProblemLibrarySelection key={contestId} contestId={contestId} onClose={() => setShowLibrarySelection(false)} /> : null}
-    <section className="content-panel"><p>Codeforces {detail.contestId} · {detail.contestDate ?? "日期缺失"} · {detail.importStatus === "complete" ? "导入完整" : "导入不完整"} · {detail.factsStatus === "completed" ? "赛后整理已完成" : "待赛后整理"}</p><ExternalSourceLink url={detail.sourceUrl}>{t("contest.openOriginal")}</ExternalSourceLink></section>
-    <ContestPlacementPanel contestId={contestId} placements={placements} error={placementError} editor={placementEditor} busy={placementBusy} onRetry={loadPlacements} onEdit={setPlacementEditor} onSaved={() => { setPlacementEditor(null); loadPlacements(); }} onBusy={setPlacementBusy} />
+    <ContestDetailsEditor detail={detail} onSaved={(next) => {
+      if (next.contestId === contestId) setDetail(next);
+      else navigate(`/contests/${next.contestId}`, { replace: true });
+    }} />
     <ContestParticipationPanel key={"participation-" + contestId} contestId={contestId} />
     <section className="content-panel contest-management" aria-label={t("contest.management")}><h2>{t("contest.management")}</h2><div className="action-row"><button className="secondary-action" disabled={managing} onClick={() => void toggleArchive()} type="button">{detail.archived ? t("contest.restoreAction") : t("contest.archiveAction")}</button>{deletePreview ? null : <button className="danger-action" disabled={managing} onClick={() => void loadDeletePreview()} type="button">{t("contest.previewDelete")}</button>}</div>{deletePreview ? <div role="alert"><p>{t("contest.deletePreview", { title: deletePreview.contestTitle, relationships: deletePreview.relationshipCount })}</p><p>{t("contest.deletePreserve", { preserved: deletePreview.preservedProblemCount, cleanup: deletePreview.cleanupProblemCount })}</p><div className="action-row"><button className="secondary-action" onClick={() => setDeletePreview(null)} type="button">{t("common.cancel")}</button><button className="danger-action" disabled={managing} onClick={() => void confirmDelete()} type="button">{t("contest.deleteAction")}</button></div></div> : null}</section>
     <form className="content-panel contest-facts" onSubmit={submitFacts} aria-label={t("contest.factsAria")}><h2>{t("contest.problems")}</h2><p>比赛结果与赛后补题决策是历史快照；当前学习状态始终实时读取，不会覆盖它们。</p><ul className="contest-facts-list">{detail.problems.map((problem) => <li key={problem.index}><button className="list-link" onClick={() => navigate(`/problems/${problem.contestId}/${problem.index}`)} type="button"><strong>{problem.index}. {displayProblemTitle(problem.index, problem.title)}</strong><span>当前学习状态：{learningStatusLabel(problem.liveLearningStatus)}</span></button><label>比赛最终结果<select disabled={saving || correctingIndex === problem.index} value={facts[problem.index] ?? problem.finalContestResult ?? "unknown"} onChange={(event) => { const value = event.currentTarget.value as ContestFinalResultDto; setFacts((current) => ({ ...current, [problem.index]: value })); }}>{contestResultOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>比赛结束时补题决策<select disabled={saving || correctingIndex === problem.index} value={upsolveDecisions[problem.index] ?? problem.upsolveDecision} onChange={(event) => { const value = event.currentTarget.value as ContestUpsolveDecisionDto; setUpsolveDecisions((current) => ({ ...current, [problem.index]: value })); }}>{contestUpsolveOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>{detail.factsStatus === "completed" ? <button className="secondary-action" disabled={correctingIndex === problem.index} onClick={() => void correctFacts(problem)} type="button">{correctingIndex === problem.index ? "保存纠错中…" : "保存纠错"}</button> : null}</li>)}</ul>{detail.factsStatus === "pending" ? <button className="primary-action" disabled={saving || detail.importStatus !== "complete" || detail.contestDate === null} type="submit">{saving ? "保存中…" : "完成赛后整理"}</button> : null}{message ? <p aria-live="polite" className="system-caption">{message}</p> : null}</form>

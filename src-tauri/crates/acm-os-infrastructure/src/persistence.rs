@@ -18,7 +18,8 @@ use acm_os_application::{
     AcceptedKnowledgeCandidateProjection, ActiveReviewCycle, CanonicalProblemDetail,
     CompletedReviewAttempt, ContestAiAnalysis, ContestAiAnalysisError, ContestAiAnalysisPort,
     ContestAiAnalysisPreview, ContestAiParseStatus, ContestCorrectionError, ContestCorrectionEvent,
-    ContestCorrectionField, ContestCorrectionPort, ContestDeletePreview, ContestDetail,
+    ContestCorrectionField, ContestCorrectionPort, ContestDeletePreview, ContestDetail, ContestEdit,
+    ContestEditError,
     ContestFactsError, ContestFactsPort, ContestFactsStatus, ContestFamily, ContestFinalResult,
     ContestImportDraft, ContestImportPersistenceError, ContestImportPort, ContestImportStatus,
     ContestLibraryArchiveFilter, ContestLibraryError, ContestLibraryPort, ContestLibraryScope,
@@ -8163,13 +8164,15 @@ impl DatabaseRuntime {
 
 impl ContestReadPort for DatabaseRuntime {
     async fn list_contests(&self) -> Result<Vec<ContestShelfItem>, ContestReadError> {
-        let rows: Vec<(String, String, String, i64, i64, Option<String>)> = sqlx::query_as(
+        let rows: Vec<(String, String, String, i64, i64, Option<String>, Option<u32>)> = sqlx::query_as(
             "SELECT identities.external_contest_key, c.title, c.import_status, COUNT(cp.problem_id), \
-                    SUM(CASE WHEN cp.import_state = 'pending_snapshot' THEN 1 ELSE 0 END), c.archived_at_utc \
+                    SUM(CASE WHEN cp.import_state = 'pending_snapshot' THEN 1 ELSE 0 END), c.archived_at_utc, \
+                    COALESCE(y.value, CAST(strftime('%Y', c.starts_at_utc) AS INTEGER)) \
              FROM contests c \
              JOIN contest_external_identities identities \
                ON identities.contest_id = c.id AND identities.platform = 'codeforces' \
              JOIN contest_problems cp ON cp.contest_id = c.id \
+             LEFT JOIN contest_years y ON y.id = c.archive_year_id \
              GROUP BY c.id ORDER BY c.created_at_utc DESC",
         )
         .fetch_all(
@@ -8179,7 +8182,7 @@ impl ContestReadPort for DatabaseRuntime {
         .await
         .map_err(|_| ContestReadError::Unavailable)?;
         let mut items = Vec::with_capacity(rows.len());
-        for (id, title, status, count, missing, archived_at) in rows {
+        for (id, title, status, count, missing, archived_at, archive_year) in rows {
             let contest = parse_codeforces_contest_identity(&id)
                 .map_err(|_| ContestReadError::Unavailable)?;
             let placements = self
@@ -8189,6 +8192,7 @@ impl ContestReadPort for DatabaseRuntime {
             items.push(ContestShelfItem {
                 contest,
                 title,
+                archive_year,
                 placements,
                 import_status: match status.as_str() {
                     "incomplete" => ContestImportStatus::Incomplete,
@@ -8217,11 +8221,13 @@ impl ContestReadPort for DatabaseRuntime {
             String,
             String,
             Option<String>,
+            Option<u32>,
         )> = sqlx::query_as(
             "SELECT c.title, c.source_url, c.starts_at_utc, c.import_status, \
-                    c.facts_status, c.archived_at_utc \
+                    c.facts_status, c.archived_at_utc, y.value \
              FROM contests c JOIN contest_external_identities identities \
                ON identities.contest_id = c.id \
+             LEFT JOIN contest_years y ON y.id = c.archive_year_id \
              WHERE identities.platform = 'codeforces' \
                AND identities.external_contest_key = ?1",
         )
@@ -8229,7 +8235,7 @@ impl ContestReadPort for DatabaseRuntime {
         .fetch_optional(pool)
         .await
         .map_err(|_| ContestReadError::Unavailable)?;
-        let (title, source_url, starts_at_utc, import_status, facts_status, archived_at_utc) =
+        let (title, source_url, starts_at_utc, import_status, facts_status, archived_at_utc, archive_year) =
             row.ok_or(ContestReadError::NotFound)?;
         let rows: Vec<(String, String, Option<i64>, i64, String, Option<String>, String, String)> = sqlx::query_as(
             "SELECT identities.external_problem_key, p.title, p.rating, EXISTS(SELECT 1 FROM problem_statement_snapshots ss WHERE ss.problem_id = p.id), p.identity_type, cp.final_contest_result, cp.upsolve_decision, pls.learning_status FROM contest_problems cp JOIN problems p ON p.id = cp.problem_id JOIN problem_external_identities identities ON identities.problem_id = p.id AND identities.platform = 'codeforces' JOIN problem_learning_states pls ON pls.problem_id = p.id JOIN contest_external_identities contest_identity ON contest_identity.contest_id = cp.contest_id AND contest_identity.platform = 'codeforces' WHERE contest_identity.external_contest_key = ?1 AND identities.external_contest_key = contest_identity.external_contest_key ORDER BY cp.ordinal",
@@ -8303,6 +8309,7 @@ impl ContestReadPort for DatabaseRuntime {
             title,
             source_url,
             contest_date: starts_at_utc.map(|value| value.chars().take(10).collect()),
+            archive_year,
             import_status: match import_status.as_str() {
                 "incomplete" => ContestImportStatus::Incomplete,
                 "complete" => ContestImportStatus::Complete,
@@ -9025,7 +9032,8 @@ impl ContestLibraryPort for DatabaseRuntime {
             .as_ref()
             .ok_or(ContestLibraryError::PersistenceUnavailable)?;
         let used: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM contest_placements WHERE year_id = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM contest_placements WHERE year_id = ?1) \
+                 OR EXISTS(SELECT 1 FROM contests WHERE archive_year_id = ?1)",
         )
         .bind(year_id)
         .fetch_one(pool)
@@ -9056,6 +9064,12 @@ impl ContestLibraryPort for DatabaseRuntime {
             .map_err(|_| ContestLibraryError::PersistenceUnavailable)?;
         if let Some(replacement) = replacement_year_id {
             sqlx::query("UPDATE contest_placements SET year_id = ?1 WHERE year_id = ?2")
+                .bind(replacement)
+                .bind(year_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| ContestLibraryError::PersistenceUnavailable)?;
+            sqlx::query("UPDATE contests SET archive_year_id = ?1 WHERE archive_year_id = ?2")
                 .bind(replacement)
                 .bind(year_id)
                 .execute(&mut *transaction)
@@ -9461,9 +9475,11 @@ impl ContestLibraryPort for DatabaseRuntime {
                     (SELECT COUNT(*) FROM contest_problems problem_count WHERE problem_count.contest_id = c.id), \
                     (SELECT COUNT(*) FROM contest_problems missing_count \
                      WHERE missing_count.contest_id = c.id AND missing_count.import_state = 'pending_snapshot'), \
-                    c.archived_at_utc \
+                    c.archived_at_utc, \
+                    COALESCE(y.value, CAST(strftime('%Y', c.starts_at_utc) AS INTEGER)) \
              FROM contests c JOIN contest_external_identities identities \
                ON identities.contest_id = c.id AND identities.platform = 'codeforces' \
+             LEFT JOIN contest_years y ON y.id = c.archive_year_id \
              WHERE 1 = 1",
         );
         match archive {
@@ -9495,7 +9511,7 @@ impl ContestLibraryPort for DatabaseRuntime {
             sql.push(')');
         }
         sql.push_str(" ORDER BY c.created_at_utc DESC, c.id DESC");
-        let mut query = sqlx::query_as::<_, (String, String, String, i64, i64, Option<String>)>(
+        let mut query = sqlx::query_as::<_, (String, String, String, i64, i64, Option<String>, Option<u32>)>(
             sqlx::AssertSqlSafe(sql),
         );
         if let ContestLibraryScope::Family {
@@ -9517,13 +9533,14 @@ impl ContestLibraryPort for DatabaseRuntime {
             .await
             .map_err(|_| ContestLibraryError::PersistenceUnavailable)?;
         let mut items = Vec::with_capacity(rows.len());
-        for (contest_id, title, status, problem_count, missing_count, archived_at) in rows {
+        for (contest_id, title, status, problem_count, missing_count, archived_at, archive_year) in rows {
             let contest = parse_codeforces_contest_identity(&contest_id)
                 .map_err(|_| ContestLibraryError::IntegrityViolation)?;
             let placements = self.list_contest_placements(&contest).await?;
             items.push(ContestShelfItem {
                 contest,
                 title,
+                archive_year,
                 placements,
                 import_status: match status.as_str() {
                     "incomplete" => ContestImportStatus::Incomplete,
@@ -9580,6 +9597,129 @@ impl ContestAiAnalysisPort for DatabaseRuntime {
 }
 
 impl ContestManagementPort for DatabaseRuntime {
+    async fn edit_contest(
+        &self,
+        contest: &acm_os_domain::CodeforcesContestIdentity,
+        changes: &ContestEdit,
+    ) -> Result<ContestDetail, ContestEditError> {
+        let pool = self._pool.as_ref().ok_or(ContestEditError::Unavailable)?;
+        let local_date = crate::current_local_date().map_err(|_| ContestEditError::Unavailable)?;
+        self.ensure_daily_backup(local_date)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+        let mut transaction = pool
+            .begin()
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+        let old_key = contest.contest_id().to_string();
+        let new_key = changes.contest.contest_id().to_string();
+        let (id, starts_at, facts_status): (i64, Option<String>, String) = sqlx::query_as(
+            "SELECT c.id, c.starts_at_utc, c.facts_status FROM contests c
+             JOIN contest_external_identities i ON i.contest_id = c.id
+             WHERE i.platform = 'codeforces' AND i.external_contest_key = ?1",
+        )
+        .bind(&old_key)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|_| ContestEditError::Unavailable)?
+        .ok_or(ContestEditError::NotFound)?;
+        if facts_status == "completed" && changes.date.is_none() {
+            return Err(ContestEditError::DateRequired);
+        }
+
+        if old_key != new_key {
+            let used: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM contest_external_identities
+                    WHERE platform = 'codeforces' AND external_contest_key = ?1)
+                 OR EXISTS(SELECT 1 FROM problem_external_identities
+                    WHERE platform = 'codeforces' AND external_contest_key = ?1)",
+            )
+            .bind(&new_key)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+            if used {
+                return Err(ContestEditError::IdentityInUse);
+            }
+            sqlx::query(
+                "UPDATE problems SET source_url = (
+                     SELECT CASE source_url
+                         WHEN 'https://codeforces.com/contest/' || ?2 || '/problem/' || p.external_problem_key
+                         THEN 'https://codeforces.com/contest/' || ?3 || '/problem/' || p.external_problem_key
+                         WHEN 'https://codeforces.com/gym/' || ?2 || '/problem/' || p.external_problem_key
+                         THEN 'https://codeforces.com/gym/' || ?3 || '/problem/' || p.external_problem_key
+                         WHEN 'https://codeforces.com/problemset/problem/' || ?2 || '/' || p.external_problem_key
+                         THEN 'https://codeforces.com/problemset/problem/' || ?3 || '/' || p.external_problem_key
+                         ELSE source_url END
+                     FROM problem_external_identities p
+                     WHERE p.problem_id = problems.id AND p.platform = 'codeforces'
+                        AND p.external_contest_key = ?2
+                 )
+                 WHERE EXISTS (SELECT 1 FROM contest_problems cp
+                     JOIN problem_external_identities p ON p.problem_id = cp.problem_id
+                     WHERE cp.contest_id = ?1 AND p.problem_id = problems.id
+                       AND p.platform = 'codeforces' AND p.external_contest_key = ?2)",
+            )
+            .bind(id)
+            .bind(&old_key)
+            .bind(&new_key)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+            sqlx::query(
+                "UPDATE problem_external_identities SET external_contest_key = ?3
+                 WHERE platform = 'codeforces' AND external_contest_key = ?2
+                   AND problem_id IN (SELECT problem_id FROM contest_problems WHERE contest_id = ?1)",
+            )
+            .bind(id)
+            .bind(&old_key)
+            .bind(&new_key)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+            sqlx::query(
+                "UPDATE contest_external_identities SET external_contest_key = ?1
+                 WHERE contest_id = ?2 AND platform = 'codeforces' AND external_contest_key = ?3",
+            )
+            .bind(&new_key)
+            .bind(id)
+            .bind(&old_key)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)?;
+        }
+
+        let time = starts_at.as_deref().and_then(|value| value.get(10..20)).unwrap_or("T00:00:00Z");
+        let starts_at = changes.date.map(|date| format!("{}{time}", date.to_iso_string()));
+        let year = changes.archive_year.or_else(|| {
+            starts_at.as_deref().and_then(|value| value.get(..4)?.parse::<u32>().ok())
+        });
+        if let Some(year) = year {
+            sqlx::query("INSERT INTO contest_years (value) VALUES (?1) ON CONFLICT (value) DO NOTHING")
+                .bind(year)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| ContestEditError::Unavailable)?;
+        }
+        sqlx::query(
+            "UPDATE contests SET title = ?1, source_url = ?2, starts_at_utc = ?3,
+                archive_year_id = (SELECT id FROM contest_years WHERE value = ?4)
+             WHERE id = ?5",
+        )
+        .bind(&changes.title)
+        .bind(&changes.source_url)
+        .bind(starts_at)
+        .bind(changes.archive_year)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|_| ContestEditError::Unavailable)?;
+        transaction.commit().await.map_err(|_| ContestEditError::Unavailable)?;
+        self.contest_detail(&changes.contest)
+            .await
+            .map_err(|_| ContestEditError::Unavailable)
+    }
+
     async fn set_contest_archived(
         &self,
         contest: &acm_os_domain::CodeforcesContestIdentity,
@@ -11414,6 +11554,7 @@ async fn validate_schema_contract(
             | 40
             | 41
             | 42
+            | 43
     ) {
         return Err(StartupRecoveryReason::UnsupportedSchema {
             found: schema_version,
@@ -12755,7 +12896,7 @@ async fn validate_contest_import_contract(
     pool: &SqlitePool,
     schema_version: i64,
 ) -> Result<(), StartupRecoveryReason> {
-    let contest_columns = if schema_version >= 26 {
+    let mut contest_columns = if schema_version >= 26 {
         vec![
             "id",
             "title",
@@ -12806,6 +12947,9 @@ async fn validate_contest_import_contract(
             "created_at_utc",
         ]
     };
+    if schema_version >= 43 {
+        contest_columns.push("archive_year_id");
+    }
     validate_table_columns(pool, "contests", &contest_columns).await?;
     let mut problem_columns = if schema_version >= 26 {
         vec![
@@ -13966,7 +14110,7 @@ mod tests {
 
     #[test]
     fn production_migrator_embeds_the_special_version() {
-        assert_eq!(supported_schema_version(), 42);
+        assert_eq!(supported_schema_version(), 43);
         assert!(MIGRATOR.version_exists(SPECIAL_FK_OFF_MIGRATION_VERSION));
     }
 
@@ -14174,11 +14318,11 @@ mod tests {
             inspect_schema_version(&runtime_pool)
                 .await
                 .expect("version"),
-            42
+            43
         );
-        validate_schema_contract(&runtime_pool, 42)
+        validate_schema_contract(&runtime_pool, 43)
             .await
-            .expect("schema 42 contract");
+            .expect("schema 43 contract");
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
                 "SELECT COUNT(*) FROM problem_external_identities \
@@ -14194,7 +14338,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
     }
 
@@ -14427,7 +14571,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let mut draft = contest_draft();
         draft.slots = ["A", "B", "C", "D", "E1", "E2", "F"]
@@ -14611,14 +14755,14 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap().clone();
-        sqlx::raw_sql("ALTER TABLE problems DROP COLUMN deleted_at_utc; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; DELETE FROM _sqlx_migrations WHERE version >= 35; UPDATE app_metadata SET schema_generation = 34;").execute(&pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE contests DROP COLUMN archive_year_id; ALTER TABLE problems DROP COLUMN deleted_at_utc; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; DELETE FROM _sqlx_migrations WHERE version >= 35; UPDATE app_metadata SET schema_generation = 34;").execute(&pool).await.unwrap();
         validate_schema_contract(&pool, 34).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         assert_eq!(upgraded.list_lightweight_problems().await.unwrap().len(), 2);
         let pool = upgraded._pool.as_ref().unwrap();
@@ -14638,7 +14782,7 @@ mod tests {
                 .unwrap(),
             2
         );
-        validate_schema_contract(pool, 42).await.unwrap();
+        validate_schema_contract(pool, 43).await.unwrap();
         pool.close().await;
         drop(upgraded);
         let restarted = start_database(directory.path()).await;
@@ -14695,7 +14839,7 @@ mod tests {
         pool.close().await;
         drop(runtime);
         let restarted = start_database(directory.path()).await;
-        assert_eq!(restarted.status(), &StartupGateStatus::Ready { schema_version: 42 });
+        assert_eq!(restarted.status(), &StartupGateStatus::Ready { schema_version: 43 });
         assert!(restarted.list_lightweight_problems().await.unwrap().is_empty());
         assert_eq!(restarted.contest_detail(&draft.contest).await.unwrap(), contest_before);
         assert_eq!(sqlx::query_scalar::<_, String>("SELECT deleted_at_utc FROM problems WHERE id = ?1").bind(id).fetch_one(restarted._pool.as_ref().unwrap()).await.unwrap(), timestamp);
@@ -14758,15 +14902,15 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; ALTER TABLE problems DROP COLUMN deleted_at_utc; DELETE FROM _sqlx_migrations WHERE version >= 36; UPDATE app_metadata SET schema_generation = 35;").execute(pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; ALTER TABLE problems DROP COLUMN deleted_at_utc; DELETE FROM _sqlx_migrations WHERE version >= 36; UPDATE app_metadata SET schema_generation = 35;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 35).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 43 });
         let pool = upgraded._pool.as_ref().unwrap();
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM problems WHERE deleted_at_utc IS NULL").fetch_one(pool).await.unwrap(), 2);
-        validate_schema_contract(pool, 42).await.unwrap();
+        validate_schema_contract(pool, 43).await.unwrap();
     }
 
     fn contest_draft() -> ContestImportDraft {
@@ -17161,17 +17305,17 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DELETE FROM _sqlx_migrations WHERE version >= 37; UPDATE app_metadata SET schema_generation = 36;").execute(pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DELETE FROM _sqlx_migrations WHERE version >= 37; UPDATE app_metadata SET schema_generation = 36;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 36).await.unwrap();
         pool.close().await; drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 43 });
         let (start, end) = acm_os_application::learning_calendar::calendar_month_range(2026, 10).unwrap();
         assert!(upgraded.calendar_contest_participations(start, end).await.unwrap().is_empty());
         let pool = upgraded._pool.as_ref().unwrap();
-        validate_schema_contract(pool, 42).await.unwrap();
+        validate_schema_contract(pool, 43).await.unwrap();
         sqlx::query("ALTER TABLE contest_participations RENAME COLUMN kind TO broken_kind").execute(pool).await.unwrap();
-        assert!(validate_schema_contract(pool, 42).await.is_err());
+        assert!(validate_schema_contract(pool, 43).await.is_err());
     }
 
     #[tokio::test]
@@ -17229,19 +17373,19 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let runtime = start_database(directory.path()).await;
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DELETE FROM _sqlx_migrations WHERE version >= 38; UPDATE app_metadata SET schema_generation = 37;").execute(pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DELETE FROM _sqlx_migrations WHERE version >= 38; UPDATE app_metadata SET schema_generation = 37;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 37).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 43 });
         assert!(upgraded.library_completion_dates().await.unwrap().is_empty());
         let pool = upgraded._pool.as_ref().unwrap();
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_completion_dates").fetch_one(pool).await.unwrap();
         assert_eq!(count, 0);
-        validate_schema_contract(pool, 42).await.unwrap();
+        validate_schema_contract(pool, 43).await.unwrap();
         sqlx::query("ALTER TABLE library_completion_dates RENAME COLUMN local_date TO broken_date").execute(pool).await.unwrap();
-        assert!(validate_schema_contract(pool, 42).await.is_err());
+        assert!(validate_schema_contract(pool, 43).await.is_err());
     }
 
     #[tokio::test]
@@ -17785,7 +17929,7 @@ mod tests {
              DROP INDEX contest_placements_by_year;\
              DROP INDEX contest_placements_unique_identity;\
              ALTER TABLE contest_placements DROP COLUMN year_id;\
-             DROP TABLE contest_years;\
+             ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE contest_years;\
              CREATE TABLE _contests_schema_25 (\
                  id INTEGER PRIMARY KEY,\
                  platform TEXT NOT NULL CHECK (platform = 'codeforces'),\
@@ -17828,7 +17972,7 @@ mod tests {
              DROP TABLE problems;\
              ALTER TABLE _problems_schema_25 RENAME TO problems;\
              DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items;\
-             DELETE FROM _sqlx_migrations WHERE version BETWEEN 26 AND 42;\
+             DELETE FROM _sqlx_migrations WHERE version BETWEEN 26 AND 43;\
              UPDATE app_metadata SET schema_generation = 25 WHERE singleton = 1;",
         )
         .execute(&mut *transaction)
@@ -18029,23 +18173,23 @@ mod tests {
 
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = runtime._pool.as_ref().expect("ready database pool");
         let ledger_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
             .fetch_one(pool)
             .await
             .expect("migration ledger");
-        assert_eq!(ledger_count, 42);
+        assert_eq!(ledger_count, 43);
         let schema_generation: i64 =
             sqlx::query_scalar("SELECT schema_generation FROM app_metadata WHERE singleton = 1")
                 .fetch_one(pool)
                 .await
                 .expect("schema generation");
-        assert_eq!(schema_generation, 42);
-        validate_schema_contract(pool, 42)
+        assert_eq!(schema_generation, 43);
+        validate_schema_contract(pool, 43)
             .await
-            .expect("generation 42 schema contract");
+            .expect("generation 43 schema contract");
         verify_integrity(pool).await.expect("database integrity");
     }
 
@@ -18069,7 +18213,7 @@ mod tests {
             "DROP INDEX contest_placements_by_year; \
              DROP INDEX contest_placements_unique_identity; \
              ALTER TABLE contest_placements DROP COLUMN year_id; \
-             DROP TABLE contest_years; \
+             ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE contest_years; \
              CREATE UNIQUE INDEX contest_placements_unique_identity \
              ON contest_placements ( \
                  contest_id, family_id, COALESCE(series_id, 0), \
@@ -18129,12 +18273,12 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
-        validate_schema_contract(pool, 42)
+        validate_schema_contract(pool, 43)
             .await
-            .expect("schema 42 contract");
+            .expect("schema 43 contract");
         let years: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT identities.external_contest_key, p.year_id, y.value \
              FROM contest_placements p \
@@ -18297,7 +18441,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
         let ids_after: (i64, i64, String, String) = sqlx::query_as(
@@ -18359,7 +18503,7 @@ mod tests {
             .fetch_one(pool)
             .await
             .expect("highest successful migration"),
-            42
+            43
         );
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
@@ -18391,13 +18535,13 @@ mod tests {
                 .expect("integrity check"),
             "ok"
         );
-        validate_schema_contract(pool, 42)
+        validate_schema_contract(pool, 43)
             .await
-            .expect("schema 42 contract after migration");
+            .expect("schema 43 contract after migration");
         drop(upgraded);
         assert_eq!(
             start_database(directory.path()).await.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
     }
 
@@ -18694,7 +18838,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded database pool");
         let preserved: (String, String, String, String, String, String, String) = sqlx::query_as(
@@ -18826,12 +18970,12 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
-        validate_schema_contract(pool, 42)
+        validate_schema_contract(pool, 43)
             .await
-            .expect("schema 42 contract");
+            .expect("schema 43 contract");
         verify_integrity(pool).await.expect("schema 25 integrity");
         let facts_after: (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM contests), \
@@ -19278,7 +19422,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let restored = upgraded
             .load_today_snapshot(day)
@@ -19313,7 +19457,7 @@ mod tests {
             .file_name()
             .expect("backup filename")
             .to_string_lossy()
-            .starts_with("schema-10-to-42-"));
+            .starts_with("schema-10-to-43-"));
     }
 
     #[tokio::test]
@@ -24171,6 +24315,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contest_edit_keeps_problem_and_note_bindings_when_correcting_the_id() {
+        let (_directory, runtime, vault, _, old_problem) = personal_note_fixture().await;
+        let pool = runtime.pool().unwrap();
+        let contest = old_problem.contest().clone();
+        let note: (i64, String) = sqlx::query_as("SELECT problem_id, vault_relative_path FROM file_bindings")
+            .fetch_one(pool).await.unwrap();
+        let markdown_path = vault.join(&note.1);
+        let markdown_before = fs::read(&markdown_path).unwrap();
+        let new_id = acm_os_domain::CodeforcesContestIdentity::new(1980).unwrap();
+        let changes = ContestEdit {
+            contest: new_id.clone(),
+            title: "  Corrected weekly contest  ".to_owned(),
+            source_url: "https://codeforces.com/contest/1980".to_owned(),
+            date: Some(acm_os_domain::LocalDate::parse_iso("2026-12-07").unwrap()),
+            archive_year: Some(2025),
+        };
+        let next = acm_os_application::edit_contest(&runtime, &contest, changes.clone()).await.unwrap();
+        assert_eq!(next.contest, new_id);
+        assert_eq!(next.title, "Corrected weekly contest");
+        assert_eq!(next.contest_date.as_deref(), Some("2026-12-07"));
+        assert_eq!(next.archive_year, Some(2025));
+        assert_eq!(next.problems.len(), 2);
+        let new_problem = next.problems[0].problem.problem.clone();
+        assert_eq!(new_problem.index(), old_problem.index());
+        let note_after: (i64, String) = sqlx::query_as(
+            "SELECT b.problem_id, b.vault_relative_path FROM file_bindings b
+             JOIN problem_external_identities i ON i.problem_id = b.problem_id
+             WHERE i.platform = 'codeforces' AND i.external_contest_key = ?1 AND i.external_problem_key = ?2",
+        )
+        .bind(new_problem.contest().contest_id().to_string())
+        .bind(new_problem.index())
+        .fetch_one(pool).await.unwrap();
+        assert_eq!(note_after, note);
+        assert_eq!(fs::read(&markdown_path).unwrap(), markdown_before);
+        assert_eq!(runtime.contest_detail(&contest).await, Err(ContestReadError::NotFound));
+        let shelf = runtime.list_library_contests(ContestLibraryScope::All, ContestLibraryArchiveFilter::All).await.unwrap();
+        assert_eq!(shelf[0].archive_year, Some(2025));
+        assert_eq!(shelf[0].placements, []);
+
+        sqlx::query("INSERT INTO problem_external_identities (problem_id, platform, external_contest_key, external_problem_key) SELECT problem_id, platform, '1981', external_problem_key FROM problem_external_identities WHERE platform = 'codeforces' AND external_contest_key = '1980'")
+            .execute(pool).await.unwrap();
+        let conflict = ContestEdit {
+            contest: acm_os_domain::CodeforcesContestIdentity::new(1981).unwrap(),
+            title: "Must not replace the saved title".to_owned(),
+            ..changes
+        };
+        assert_eq!(acm_os_application::edit_contest(&runtime, &new_id, conflict).await, Err(ContestEditError::IdentityInUse));
+        assert_eq!(runtime.contest_detail(&new_id).await.unwrap(), next);
+    }
+
+    #[tokio::test]
     async fn contest_archive_and_delete_preserve_historical_problem_and_clean_only_pure_lightweight(
     ) {
         let (directory, runtime, _vault, _problems, personal_problem) =
@@ -24634,7 +24829,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
     }
 
@@ -24704,7 +24899,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = restarted._pool.as_ref().expect("ready database pool");
         let (status, resolved_at, current_digest): (String, Option<String>, String) =
@@ -24737,7 +24932,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = restarted._pool.as_ref().expect("ready database pool");
         let (status, resolved_at, current_digest): (String, Option<String>, String) =
@@ -24782,7 +24977,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let (status, stored_digest): (String, String) = sqlx::query_as(
             "SELECT co.operation_status, fb.content_digest \
@@ -24947,7 +25142,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
     }
 
@@ -25159,7 +25354,7 @@ mod tests {
             .await
             .expect("older restore candidate preview");
         assert_eq!(preview.schema_version, 22);
-        assert_eq!(preview.supported_schema_version, 42);
+        assert_eq!(preview.supported_schema_version, 43);
         assert!(preview.migration_required);
         assert!(!preview.overwrites_markdown);
     }
@@ -25641,7 +25836,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let restored_budget: Option<i64> =
             sqlx::query_scalar("SELECT budget_minutes FROM weekly_acm_budgets WHERE weekday = 1")
@@ -25733,7 +25928,7 @@ mod tests {
             .file_name()
             .and_then(|value| value.to_str())
             .is_some_and(
-                |name| name.starts_with(&format!("daily-{}-schema-42-", today.to_iso_string()))
+                |name| name.starts_with(&format!("daily-{}-schema-43-", today.to_iso_string()))
             ));
         let backup_pool = connect_read_only(&published[0])
             .await
@@ -25993,7 +26188,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
 
         let backup_directory = directory.path().join("backups").join("pre-migration");
@@ -26027,7 +26222,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let runtime_pool = runtime._pool.as_ref().expect("migrated database pool");
         let workspace_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspace_settings")
@@ -26119,6 +26314,7 @@ mod tests {
                     .await
                     .unwrap();
             }
+            sqlx::query("ALTER TABLE contests DROP COLUMN archive_year_id").execute(pool).await.unwrap();
             sqlx::query("DELETE FROM _sqlx_migrations WHERE version > ?1")
                 .bind(version)
                 .execute(pool)
@@ -26128,7 +26324,7 @@ mod tests {
             drop(runtime);
 
             let upgraded = start_database(directory.path()).await;
-            assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
+            assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 43 });
             let retired_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('training_plan_items', 'training_plan_settings', 'training_plan_route')")
                 .fetch_one(upgraded.pool().unwrap()).await.unwrap();
             assert_eq!(retired_count, 0);
@@ -26930,7 +27126,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
 
         let blocked = acquire_startup_lock(directory.path(), Duration::from_millis(75)).await;
@@ -27361,7 +27557,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let pool = runtime._pool.as_ref().expect("ready pool");
         sqlx::raw_sql(

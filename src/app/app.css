@@ -517,6 +517,12 @@ ul.detail-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .contest-library-navigation__header select,
 .placement-form select,
 .placement-form input { min-height: 42px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: inherit; }
+.contest-details-editor .contest-placement-panel__header { flex-wrap: wrap; }
+.contest-archive-year { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-block: 12px; border-top: 1px solid var(--line); }
+.contest-archive-year p { margin: 0; }
+.contest-archive-year strong { margin-inline-start: 8px; }
+.contest-legacy-filters > summary { padding-block: 8px; color: var(--ink-muted); cursor: pointer; }
+.contest-legacy-filters > .taxonomy-filter-group { margin-top: 12px; }
 .contest-library-navigation__levels { display: grid; gap: 18px; }
 .contest-library-navigation__levels > div { display: grid; gap: 9px; }
 .taxonomy-filter-group { min-width: 0; }
@@ -1244,6 +1250,9 @@ ul.detail-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .placement-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
 .placement-form h3, .placement-form .error-message, .placement-form .action-row { grid-column: 1 / -1; }
 .placement-form label { display: grid; gap: 6px; color: var(--ink-muted); font-size: .82rem; font-weight: 700; }
+.contest-edit-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+.contest-edit-form input { width: 100%; min-width: 0; }
+.contest-edit-form .error-copy { grid-column: 1 / -1; }
 
 .today-toolbar { display: grid; gap: 18px; padding-block: 18px; border-block: 1px solid var(--line); }
 .today-toolbar dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }

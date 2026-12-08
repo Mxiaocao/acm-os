@@ -1,6 +1,6 @@
 # ACM-OS
 
-[下载 v0.1.4](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.4) · [发布说明](docs/RELEASE_NOTES_v0.1.4.md)
+[下载 v0.1.5](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.5) · [发布说明](docs/RELEASE_NOTES_v0.1.5.md)
 
 开发接续入口：[项目记忆](MEMORY.md) · [开发记录](docs/DEVELOPMENT_LOG.md)。
 
@@ -14,7 +14,7 @@ ACM-OS 是一个面向算法竞赛与日常刷题的 Windows 桌面学习工作�
 
 ### 比赛管理与赛后补题
 
-导入 Codeforces 比赛及题面，记录比赛结果和赛后事实，并为需要继续学习的题目安排补题。比赛可以按分类、系列和年份组织，支持归档；书架会随窗口宽度调整每层容量，依次填满三层。年份在各分类间共用。
+导入 Codeforces 比赛及题面，记录比赛结果和赛后事实，并为需要继续学习的题目安排补题。比赛列表默认按年份浏览。比赛详情可修改归档年份，也可编辑比赛编号、标题、日期和原比赛链接。书架按窗口宽度调整每层容量，原有分类与系列可展开查看。
 
 比赛导入后，可以选择需要的题目加入个人题库。题库还支持通过 Codeforces 单题链接导入，或手动录入其他平台、书本及自拟题。
 

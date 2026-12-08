@@ -804,10 +804,13 @@ test("Contest Library peer groups expose accessible create dialogs and explicit 
   try {
     await settle();
     const groups = [...view.document.querySelectorAll(".taxonomy-filter-group")];
-    const [createFamilyButton, createSeriesButton, createYearButton] = [...view.document.querySelectorAll("button.filter-option--create")];
+    const [createYearButton, createFamilyButton, createSeriesButton] = [...view.document.querySelectorAll("button.filter-option--create")];
     assert.equal(groups.length, 3);
-    assert.deepEqual([createFamilyButton, createSeriesButton, createYearButton].map((button) => button.getAttribute("aria-label")), ["创建分类", "创建系列", "创建年份"]);
-    assert.deepEqual([...view.document.querySelectorAll(".taxonomy-manage-trigger")].map((button) => button.getAttribute("aria-label")), ["管理分类", "管理系列", "管理年份"]);
+    assert.deepEqual([createYearButton, createFamilyButton, createSeriesButton].map((button) => button.getAttribute("aria-label")), ["创建年份", "创建分类", "创建系列"]);
+    const legacy = view.document.querySelector(".contest-legacy-filters");
+    assert.equal(legacy.open, false);
+    await act(async () => legacy.querySelector("summary").click());
+    assert.deepEqual([...view.document.querySelectorAll(".taxonomy-manage-trigger")].map((button) => button.getAttribute("aria-label")), ["管理年份", "管理分类", "管理系列"]);
     assert.equal(view.document.querySelector(".contest-library-create-panel"), null);
     assert.equal(view.document.querySelector(".management-list"), null);
     assert.equal(view.document.querySelector(".management-list__row"), null);
@@ -915,15 +918,15 @@ test("Contest Library taxonomy management keeps selection independent and gives 
     cancelManagement.focus();
     await act(async () => view.document.dispatchEvent(new view.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
     assert.equal(view.document.activeElement, context);
-    assert.equal([...view.document.querySelectorAll(".taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, "全部比赛");
+    assert.equal([...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, "全部比赛");
 
     await act(async () => { Object.getOwnPropertyDescriptor(view.window.HTMLSelectElement.prototype, "value").set.call(context, "1"); context.dispatchEvent(new view.window.Event("change", { bubbles: true })); }); await settle();
     dialog = view.document.querySelector(".contest-taxonomy-management-dialog");
     const divOne = [...dialog.querySelectorAll(".taxonomy-management-option")].find((button) => button.textContent === "Div.1");
     await act(async () => divOne.click()); await settle();
     assert.equal(dialog.querySelector(".taxonomy-management-current strong").textContent, "Div.1");
-    assert.equal([...view.document.querySelectorAll(".taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, "全部比赛");
-    assert.equal([...view.document.querySelectorAll(".taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent, "全部系列");
+    assert.equal([...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, "全部比赛");
+    assert.equal([...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent, "全部系列");
 
     context = dialog.querySelector("select");
     await act(async () => { Object.getOwnPropertyDescriptor(view.window.HTMLSelectElement.prototype, "value").set.call(context, "2"); context.dispatchEvent(new view.window.Event("change", { bubbles: true })); }); await settle();
@@ -946,9 +949,9 @@ test("Contest Library taxonomy management keeps selection independent and gives 
     await act(async () => [...deleteDialog.querySelectorAll("button")].find((button) => button.textContent === "确认删除").click()); await settle();
     assert.deepEqual(calls[0], ["contest_library_delete_series", { seriesId: 11, replacementSeriesId: 12 }]);
 
-    const xcpc = [...view.document.querySelectorAll(".taxonomy-filter-group:first-child .filter-option")].find((button) => button.textContent === "XCPC");
+    const xcpc = [...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group:first-of-type .filter-option")].find((button) => button.textContent === "XCPC");
     await act(async () => xcpc.click()); await settle();
-    const regional = [...view.document.querySelectorAll(".taxonomy-filter-group:nth-child(2) .filter-option")].find((button) => button.textContent === "Regional");
+    const regional = [...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group:nth-of-type(2) .filter-option")].find((button) => button.textContent === "Regional");
     await act(async () => regional.click()); await settle();
     await act(async () => seriesManage.click()); await settle();
     dialog = view.document.querySelector(".contest-taxonomy-management-dialog");
@@ -976,9 +979,9 @@ test("Contest Library Series management ignores stale Category rejection", { con
   }, "/contests");
   try {
     await settle();
-    const pageCategory = [...view.document.querySelectorAll(".taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent;
-    const pageSeries = [...view.document.querySelectorAll(".taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent;
-    const seriesManage = view.document.querySelectorAll(".taxonomy-manage-trigger")[1];
+    const pageCategory = [...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent;
+    const pageSeries = [...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent;
+    const seriesManage = view.document.querySelector('button[aria-label="管理系列"]');
     await act(async () => seriesManage.click()); await settle();
     let dialog = view.document.querySelector(".contest-taxonomy-management-dialog");
     let context = dialog.querySelector("select");
@@ -994,8 +997,8 @@ test("Contest Library Series management ignores stale Category rejection", { con
     assert.equal(dialog.querySelector("select").value, "2");
     assert.ok([...dialog.querySelectorAll(".taxonomy-management-option")].some((button) => button.textContent === "Series B"));
     assert.equal(dialog.querySelector(".error-message")?.textContent ?? null, null);
-    assert.equal([...view.document.querySelectorAll(".taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, pageCategory);
-    assert.equal([...view.document.querySelectorAll(".taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent, pageSeries);
+    assert.equal([...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][0].querySelector(".filter-option--selected").textContent, pageCategory);
+    assert.equal([...view.document.querySelectorAll(".contest-legacy-filters .taxonomy-filter-group")][1].querySelector(".filter-option--selected").textContent, pageSeries);
   } finally { await view.cleanup(); }
 });
 
@@ -1011,7 +1014,7 @@ test("Contest Library Series management shows the current Category rejection", {
   }, "/contests");
   try {
     await settle();
-    const seriesManage = view.document.querySelectorAll(".taxonomy-manage-trigger")[1];
+    const seriesManage = view.document.querySelector('button[aria-label="管理系列"]');
     await act(async () => seriesManage.click()); await settle();
     const context = view.document.querySelector(".contest-taxonomy-management-dialog select");
     await act(async () => { Object.getOwnPropertyDescriptor(view.window.HTMLSelectElement.prototype, "value").set.call(context, "1"); context.dispatchEvent(new view.window.Event("change", { bubbles: true })); }); await settle();
@@ -1484,36 +1487,79 @@ test("Contest Library mutation refresh uses the latest selected scope", { concur
 
 
 
-test("Contest placement editor ignores stale Series responses after Family changes", { concurrency: false }, async () => {
-  let resolveA;
-  let resolveB;
-  const seriesA = new Promise((resolve) => { resolveA = resolve; });
-  const seriesB = new Promise((resolve) => { resolveB = resolve; });
-  const detail = { contestId: 1979, title: "Contest", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-08-10", importStatus: "complete", factsStatus: "completed", problems: [], corrections: [], aiAnalysis: null, archived: false };
+test("Contest year can be changed without a category or series", { concurrency: false }, async () => {
+  let detail = { contestId: 1979, title: "周赛", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-08-10", archiveYear: null, importStatus: "complete", factsStatus: "completed", problems: [], corrections: [], aiAnalysis: null, archived: false };
+  const saves = [];
   const view = await renderApp((command, args) => {
     if (command === "foundation_status") return { status: "ready", core: "acm-os" };
     if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
     if (command === "contest_detail") return detail;
-    if (command === "contest_library_list_contest_placements") return [];
-    if (command === "contest_library_list_families") return [{ familyId: 1, displayName: "Family A" }, { familyId: 2, displayName: "Family B" }];
-    if (command === "contest_library_list_series") return args.input.familyId === 1 ? seriesA : seriesB;
+    if (command === "edit_contest") {
+      saves.push(args);
+      if (saves.length === 1) throw new Error("contest_edit_unavailable");
+      detail = { ...detail, archiveYear: args.input.archiveYear };
+      return detail;
+    }
     throw new Error(`unexpected command ${command}`);
   }, "/contests/1979");
   try {
-    await settle();
-    const add = [...view.document.querySelectorAll("button")].find((button) => button.textContent === "添加位置");
-    await act(async () => add.click()); await settle();
-    const familySelect = view.document.querySelector(".placement-form select");
+    const trigger = [...view.document.querySelectorAll("button")].find((button) => button.textContent === "修改年份");
+    assert.match(view.document.querySelector(".contest-archive-year").textContent, /2026/);
+    await act(async () => trigger.click());
+    const form = view.document.querySelector('form[aria-label="修改归档年份"]');
+    assert.equal(form.querySelectorAll("input, select").length, 1);
+    assert.equal(form.querySelector("select"), null);
     await act(async () => {
-      Object.getOwnPropertyDescriptor(view.window.HTMLSelectElement.prototype, "value").set.call(familySelect, "2");
-      familySelect.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+      const input = form.querySelector("input");
+      input.value = "2025";
+      input.dispatchEvent(new view.window.Event("input", { bubbles: true }));
     });
-    await act(async () => resolveB([{ seriesId: 22, familyId: 2, displayName: "Series B" }])); await settle();
-    assert.ok([...view.document.querySelectorAll(".placement-form option")].some((option) => option.textContent === "Series B"));
-    await act(async () => resolveA([{ seriesId: 11, familyId: 1, displayName: "Series A" }])); await settle();
-    assert.ok([...view.document.querySelectorAll(".placement-form option")].some((option) => option.textContent === "Series B"));
-    assert.equal([...view.document.querySelectorAll(".placement-form option")].some((option) => option.textContent === "Series A"), false);
-    assert.equal(view.document.querySelectorAll(".placement-form select")[1].value, "");
+    await act(async () => form.querySelector('button[type="submit"]').click()); await settle();
+    assert.match(form.querySelector('[role="alert"]').textContent, /保存失败/);
+    assert.equal(form.querySelector("input").value, "2025");
+    await act(async () => form.querySelector('button[type="submit"]').click()); await settle();
+    assert.deepEqual(saves.at(-1), { vaultContext: managerFixture.context, input: {
+      contestId: 1979, newContestId: 1979, title: "周赛", date: "2026-08-10",
+      sourceUrl: "https://codeforces.com/contest/1979", archiveYear: 2025,
+    } });
+    assert.match(view.document.querySelector(".contest-archive-year").textContent, /2025/);
+  } finally { await view.cleanup(); }
+});
+
+test("Saved contest metadata can be corrected and the page follows a corrected contest ID", { concurrency: false }, async () => {
+  let detail = { contestId: 1979, title: "旧标题", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-08-10", archiveYear: null, importStatus: "complete", factsStatus: "pending", problems: [], corrections: [], aiAnalysis: null, archived: false };
+  const calls = [];
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
+    if (command === "contest_detail") return detail;
+    if (command === "edit_contest") {
+      calls.push(args.input);
+      detail = { ...detail, contestId: args.input.newContestId, title: args.input.title, contestDate: args.input.date, sourceUrl: args.input.sourceUrl };
+      return detail;
+    }
+    throw new Error(`unexpected command ${command}`);
+  }, "/contests/1979");
+  try {
+    const trigger = [...view.document.querySelectorAll("button")].find((button) => button.textContent === "编辑比赛");
+    await act(async () => trigger.click());
+    const form = view.document.querySelector('form[aria-label="编辑比赛信息"]');
+    const [id, title, date, link] = form.querySelectorAll("input");
+    assert.equal(title.value, "旧标题");
+    for (const [field, value] of [[id, "1980"], [title, "修正后的周赛"], [date, "2026-08-11"]]) {
+      await act(async () => {
+        field.value = value;
+        field.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+      });
+    }
+    assert.equal(link.value, "https://codeforces.com/contest/1980");
+    await act(async () => form.querySelector('button[type="submit"]').click()); await settle();
+    assert.deepEqual(calls, [{
+      contestId: 1979, newContestId: 1980, title: "修正后的周赛", date: "2026-08-11",
+      sourceUrl: "https://codeforces.com/contest/1980", archiveYear: null,
+    }]);
+    assert.equal(view.window.location.pathname, "/contests/1980");
+    assert.equal(view.document.querySelector("h1").textContent, "修正后的周赛");
   } finally { await view.cleanup(); }
 });
 

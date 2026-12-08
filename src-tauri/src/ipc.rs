@@ -381,6 +381,7 @@ pub async fn system_health_snapshot(
 pub struct ContestShelfItemDto {
     contest_id: u64,
     title: String,
+    archive_year: Option<u32>,
     placements: Vec<ContestLibraryPlacementDto>,
     import_status: &'static str,
     problem_count: u32,
@@ -583,6 +584,7 @@ pub struct ContestDetailDto {
     title: String,
     source_url: String,
     contest_date: Option<String>,
+    archive_year: Option<u32>,
     import_status: &'static str,
     facts_status: &'static str,
     problems: Vec<ContestProblemDetailItemDto>,
@@ -2077,6 +2079,44 @@ pub async fn contest_detail(
         .await
         .map(contest_detail_dto)
         .map_err(contest_read_error_code)
+}
+
+#[tauri::command]
+pub async fn edit_contest(
+    manager: tauri::State<'_, crate::vault_ipc::DesktopVaultManager>,
+    vault_context: acm_os_infrastructure::vault_manager::VaultContext,
+    input: EditContestInput,
+) -> Result<ContestDetailDto, &'static str> {
+    let manager = manager.inner().as_ref().map_err(|e| e.code())?;
+    let database = manager.database(&vault_context).await.map_err(|e| e.code())?;
+    let contest = acm_os_domain::CodeforcesContestIdentity::new(input.contest_id)
+        .map_err(|_| "invalid_contest_identity")?;
+    let new_contest = acm_os_domain::CodeforcesContestIdentity::new(input.new_contest_id)
+        .map_err(|_| "invalid_contest_identity")?;
+    let date = input.date.as_deref().map(acm_os_domain::LocalDate::parse_iso)
+        .transpose().map_err(|_| "contest_date_invalid")?;
+    let changes = acm_os_application::ContestEdit {
+        contest: new_contest,
+        title: input.title,
+        source_url: validated_original_url(&input.source_url).map_err(|_| "contest_url_invalid")?.to_string(),
+        date,
+        archive_year: input.archive_year,
+    };
+    acm_os_application::edit_contest(database.inner(), &contest, changes)
+        .await
+        .map(contest_detail_dto)
+        .map_err(acm_os_application::ContestEditError::code)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditContestInput {
+    contest_id: u64,
+    new_contest_id: u64,
+    title: String,
+    source_url: String,
+    date: Option<String>,
+    archive_year: Option<u32>,
 }
 
 #[tauri::command]
@@ -4511,6 +4551,7 @@ fn contest_shelf_item_dto(item: acm_os_application::ContestShelfItem) -> Contest
     ContestShelfItemDto {
         contest_id: item.contest.contest_id(),
         title: item.title,
+        archive_year: item.archive_year,
         placements: item
             .placements
             .into_iter()
@@ -4532,6 +4573,7 @@ fn contest_detail_dto(item: acm_os_application::ContestDetail) -> ContestDetailD
         title: item.title,
         source_url: item.source_url,
         contest_date: item.contest_date,
+        archive_year: item.archive_year,
         import_status: match item.import_status {
             acm_os_application::ContestImportStatus::Incomplete => "incomplete",
             acm_os_application::ContestImportStatus::Complete => "complete",
@@ -6753,6 +6795,7 @@ mod tests {
         let shelf = contest_shelf_item_dto(acm_os_application::ContestShelfItem {
             contest: acm_os_domain::CodeforcesContestIdentity::new(1979).expect("contest identity"),
             title: "Round".to_owned(),
+            archive_year: Some(2026),
             placements: vec![
                 acm_os_application::ContestPlacement {
                     placement_id: 10,
@@ -6785,6 +6828,7 @@ mod tests {
             json!({
                 "contestId": 1979,
                 "title": "Round",
+                "archiveYear": 2026,
                 "placements": [
                     {
                         "placementId": 10,

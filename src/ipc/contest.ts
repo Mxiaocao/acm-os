@@ -20,6 +20,7 @@ export function deleteProblem(input: DeleteProblemTarget): Promise<void> {
 export interface ContestShelfItemDto {
   contestId: number;
   title: string;
+  archiveYear: number | null;
   placements: ContestLibraryPlacementDto[];
   importStatus: "incomplete" | "complete";
   problemCount: number;
@@ -83,12 +84,24 @@ export interface ContestDetailDto {
   title: string;
   sourceUrl: string;
   contestDate: string | null;
+  archiveYear: number | null;
   importStatus: "incomplete" | "complete";
   factsStatus: "pending" | "completed";
   problems: ContestProblemDetailItemDto[];
   corrections: ContestCorrectionEventDto[];
   aiAnalysis: ContestAiAnalysisDto | null;
   archived: boolean;
+}
+
+export function editContest(input: {
+  contestId: number;
+  newContestId: number;
+  title: string;
+  sourceUrl: string;
+  date: string | null;
+  archiveYear: number | null;
+}): Promise<ContestDetailDto> {
+  return invoke<ContestDetailDto>("edit_contest", { input });
 }
 
 export interface ContestAiAnalysisDto { rawText: string; parseStatus: "complete" | "partial" | "failed"; parsedProjectionJson: string; updatedAtUtc: string; }

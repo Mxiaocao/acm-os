@@ -186,7 +186,7 @@ mod tests {
         .unwrap();
         database.import_single_problem(&local).await.unwrap();
         let pool = database.pool().unwrap();
-        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts;
+        sqlx::raw_sql("ALTER TABLE contests DROP COLUMN archive_year_id; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts;
             DELETE FROM _sqlx_migrations WHERE version >= 39; UPDATE app_metadata SET schema_generation = 38;")
             .execute(pool).await.unwrap();
         super::super::validate_schema_contract(pool, 38)
@@ -198,7 +198,7 @@ mod tests {
         let database = super::super::start_database(directory.path()).await;
         assert_eq!(
             database.status(),
-            &StartupGateStatus::Ready { schema_version: 42 }
+            &StartupGateStatus::Ready { schema_version: 43 }
         );
         let at = Platform::AtCoder;
         let lg = Platform::Luogu;

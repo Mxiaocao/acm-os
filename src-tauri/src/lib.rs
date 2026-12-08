@@ -87,6 +87,7 @@ pub fn run() {
             ipc::contest_library_remove_placement,
             ipc::contest_library_list_contests,
             ipc::contest_detail,
+            ipc::edit_contest,
             ipc::complete_contest_facts,
             ipc::correct_contest_problem_facts,
             ipc::set_contest_archived,

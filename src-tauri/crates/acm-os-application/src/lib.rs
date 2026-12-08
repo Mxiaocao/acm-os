@@ -810,6 +810,7 @@ pub async fn import_codeforces_contest<P: ContestImportPort, S: ContestImportSou
 pub struct ContestShelfItem {
     pub contest: acm_os_domain::CodeforcesContestIdentity,
     pub title: String,
+    pub archive_year: Option<u32>,
     pub placements: Vec<ContestPlacement>,
     pub import_status: ContestImportStatus,
     pub problem_count: u32,
@@ -823,6 +824,7 @@ pub struct ContestDetail {
     pub title: String,
     pub source_url: String,
     pub contest_date: Option<String>,
+    pub archive_year: Option<u32>,
     pub import_status: ContestImportStatus,
     pub facts_status: ContestFactsStatus,
     pub problems: Vec<ContestProblemDetailItem>,
@@ -845,8 +847,45 @@ pub enum ContestManagementError {
     NotFound,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContestEdit {
+    pub contest: acm_os_domain::CodeforcesContestIdentity,
+    pub title: String,
+    pub source_url: String,
+    pub date: Option<acm_os_domain::LocalDate>,
+    pub archive_year: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContestEditError {
+    TitleRequired,
+    InvalidYear,
+    DateRequired,
+    NotFound,
+    IdentityInUse,
+    Unavailable,
+}
+
+impl ContestEditError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::TitleRequired => "contest_title_required",
+            Self::InvalidYear => "contest_year_invalid",
+            Self::DateRequired => "contest_date_required",
+            Self::NotFound => "contest_not_found",
+            Self::IdentityInUse => "contest_identity_in_use",
+            Self::Unavailable => "contest_edit_unavailable",
+        }
+    }
+}
+
 #[allow(async_fn_in_trait)]
 pub trait ContestManagementPort {
+    async fn edit_contest(
+        &self,
+        contest: &acm_os_domain::CodeforcesContestIdentity,
+        changes: &ContestEdit,
+    ) -> Result<ContestDetail, ContestEditError>;
     async fn set_contest_archived(
         &self,
         contest: &acm_os_domain::CodeforcesContestIdentity,
@@ -860,6 +899,21 @@ pub trait ContestManagementPort {
         &self,
         contest: &acm_os_domain::CodeforcesContestIdentity,
     ) -> Result<ContestDeletePreview, ContestManagementError>;
+}
+
+pub async fn edit_contest<P: ContestManagementPort>(
+    port: &P,
+    contest: &acm_os_domain::CodeforcesContestIdentity,
+    mut changes: ContestEdit,
+) -> Result<ContestDetail, ContestEditError> {
+    changes.title = changes.title.trim().to_owned();
+    if changes.title.is_empty() {
+        return Err(ContestEditError::TitleRequired);
+    }
+    if changes.archive_year.is_some_and(|year| !(1..=9999).contains(&year)) {
+        return Err(ContestEditError::InvalidYear);
+    }
+    port.edit_contest(contest, &changes).await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
