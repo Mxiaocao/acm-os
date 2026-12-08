@@ -4,6 +4,9 @@
 
 ## 1. 当前状态
 
+- 2026-12-08 已公开发布 [v0.1.4](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.4)，GitHub 确认为 latest。构建对应 `2d285d0c3f230eed1ef95a25da4f3ecf89a4b136`。安装包、免安装 ZIP 和校验文件的服务器大小与 SHA-256 均已核对。
+- 2026-12-08 已通过正式安装包在原位置升级本机 ACM-OS，Windows 安装记录和程序版本为 0.1.4。旧程序及升级前数据库备份在 `D:/Software/app/ACMOS/backups/2026-12-08-before-v0.1.4`。当前工作区结构 38→42，数据库与迁移备份完整性检查通过，15 份 Markdown 的 SHA-256 一致。已从正式安装打开训练总览和知识库，实测搜索、打开单调栈详情与清空搜索。
+
 - 2026-12-08 整理知识库索引。笔记按当前知识目录的一级文件夹分组，支持分类筛选、全库名称或路径搜索。行内显示标题及必要的子目录，完整路径在详情中显示。宽窗口并排显示列表与详情，窄窗口上下排列。沿用现有的 Markdown 索引与工作区 IPC。
 - 2026-12-08 已打开 [知识库桌面预览](output/knowledge-list-preview/ACM-OS-知识库预览.exe)。以独立示例 Vault 的 9 篇 Markdown 检查搜索、清空和详情切换。[预览截图](output/knowledge-list-preview/knowledge-library.png)
 
