@@ -37,7 +37,7 @@ const vite = await createServer({
       return undefined;
     },
   }],
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, hmr: false, watch: null },
 });
 const moduleRunner = createServerModuleRunner(vite.environments.ssr, { hmr: false });
 moduleRunner.options.transport.timeout = 300_000;
@@ -356,21 +356,22 @@ for (const canonical of [false, true]) {
     const button = (label) => [...view.document.querySelectorAll("button")].find((b) => b.textContent === label);
     try {
       await settle();
-      await act(async () => button("删除题目").click());
+      await act(async () => button("移出题库").click());
       assert.match(view.document.querySelector('[role="alertdialog"]').textContent, /Problem A/);
+      assert.match(view.document.querySelector('[role="alertdialog"]').textContent, /原比赛题单和题面不受影响/);
       assert.equal(view.document.activeElement, button("取消"));
       assert.equal(calls.length, 0);
       await act(async () => button("取消").click());
       assert.equal(view.document.querySelector('[role="alertdialog"]'), null);
-      assert.equal(view.document.activeElement, button("删除题目"));
-      await act(async () => button("删除题目").click());
-      await act(async () => button("确认删除").click());
+      assert.equal(view.document.activeElement, button("移出题库"));
+      await act(async () => button("移出题库").click());
+      await act(async () => button("确认移出").click());
       assert.match(view.document.querySelector('[role="alert"]').textContent, /数据库或备份暂不可用/);
       assert.equal(calls.length, 1);
       fail = false;
-      await act(async () => { button("确认删除").click(); button("确认删除").click(); });
+      await act(async () => { button("确认移出").click(); button("确认移出").click(); });
       assert.equal(calls.length, 2);
-      assert.ok(button("正在删除…").disabled);
+      assert.ok(button("正在移出…").disabled);
       assert.ok(button("取消").disabled);
       assert.deepEqual(calls[1], canonical ? { problemId: "42" } : { contestId: 1979, index: "A" });
       await act(async () => finish());
@@ -1573,7 +1574,7 @@ test("Loading, Recovery, and Setup hide ordinary navigation and focus their cont
   }
 });
 
-test("Normal shell exposes its frozen navigation, skip link, and focused route heading", { concurrency: false }, async () => {
+test("Normal shell exposes its navigation, skip link, and focused route heading", { concurrency: false }, async () => {
   const view = await render(React.createElement(shells.NormalAppShell, {
     foundation: readyFoundation,
     navigate: () => undefined,
@@ -1583,7 +1584,7 @@ test("Normal shell exposes its frozen navigation, skip link, and focused route h
   try {
     assert.deepEqual(
       [...view.document.querySelectorAll("nav a")].map((link) => link.textContent),
-      ["今日", "学习月历", "比赛", "我的题库", "知识库", "奖励", "设置"],
+      ["训练总览", "今日", "学习月历", "比赛", "我的题库", "知识库", "奖励", "设置"],
     );
     assert.equal(view.document.querySelector(".skip-link")?.getAttribute("href"), "#main-content");
     assert.equal(view.document.activeElement?.textContent, "今日计划");
@@ -1624,7 +1625,7 @@ test("App shell IPC rejection fails closed into Recovery", { concurrency: false 
   }
 });
 
-test("Setup success replaces the URL with Today and focuses its new content", { concurrency: false }, async () => {
+test("Setup success opens the training overview and focuses its heading", { concurrency: false }, async () => {
   const view = await renderApp((command) => {
     if (command === "foundation_status") return { status: "ready", core: "acm-os" };
     if (command === "app_shell_status") {
@@ -1634,6 +1635,8 @@ test("Setup success replaces the URL with Today and focuses its new content", { 
       };
     }
     if (command === "configure_workspace") return configuredWorkspace;
+    if (command === "training_overview") return { today: "2026-12-07", plan: null, week: [], reviewCount: 0, reviews: [] };
+    if (command === "oj_accounts") return [];
     throw new Error(`unexpected command ${command}`);
   }, "/setup");
   try {
@@ -1644,12 +1647,59 @@ test("Setup success replaces the URL with Today and focuses its new content", { 
     }
     await act(async () => view.document.querySelector("form").dispatchEvent(new view.window.Event("submit", { bubbles: true, cancelable: true })));
     await settle();
-    assert.equal(view.window.location.pathname, "/today");
-    assert.equal(view.document.querySelector("h1")?.textContent, "今日计划");
-    assert.equal(view.document.activeElement?.textContent, "今日计划");
+    assert.equal(view.window.location.pathname, "/home");
+    assert.equal(view.document.querySelector("h1")?.textContent, "训练总览");
+    assert.equal(view.document.activeElement?.textContent, "训练总览");
   } finally {
     await view.cleanup();
   }
+});
+
+test("Startup training overview shows scoped account and activity data without generating a plan", { concurrency: false }, async () => {
+  const calls = [];
+  const history = Array.from({ length: 13 }, (_, index) => ({
+    contestId: index + 1, contestName: `Round ${index + 1}`, time: 1783512000 + index * 86400,
+    oldRating: 1200 + index * 10, rating: 1210 + index * 10,
+  }));
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, workspace: configuredWorkspace };
+    calls.push([command, args]);
+    if (command === "training_overview") return {
+      today: "2026-12-08", plan: { completed: 1, total: 3, plannedMinutes: 60 }, reviewCount: 1,
+      week: Array.from({ length: 7 }, (_, index) => ({ date: `2026-12-${String(index + 7).padStart(2, "0")}`, problemCount: index === 0 ? 4 : 0 })),
+      reviews: [{ problemId: "31", title: "Review example", dueDate: "2026-12-07" }],
+    };
+    if (command === "oj_accounts") return [
+      { platform: "codeforces", handle: "demo", rating: 1330, complete: true, syncedAt: "2026-12-07T15:00:00Z", revision: "cf-revision", acceptedCount: 126 },
+      { platform: "luogu", handle: "123", rating: null, complete: false, syncedAt: "2026-12-07T15:00:00Z", revision: "lg-revision", acceptedCount: 30 },
+    ];
+    if (command === "codeforces_rating_history") return history;
+    if (command === "today_snapshot") return null;
+    throw new Error(`unexpected command ${command}`);
+  });
+  try {
+    await settle();
+    assert.equal(view.window.location.pathname, "/home");
+    assert.equal(view.document.querySelector('nav a[aria-current="page"]').textContent, "训练总览");
+    assert.deepEqual(calls.map(([command]) => command), ["training_overview", "oj_accounts", "codeforces_rating_history"]);
+    assert.ok(calls.every(([, args]) => args.vaultContext.vaultId === "test-vault"));
+    assert.equal(view.document.querySelector(".training-total-ring strong").textContent, "156");
+    assert.doesNotMatch(view.document.body.textContent, /外站推题|训练计划|获取推荐/);
+    assert.match(view.document.querySelector(".training-platform-list").textContent, /已同步部分记录/);
+    assert.equal(view.document.querySelector("progress").value, 1);
+    assert.match(view.document.querySelector(".training-week").textContent, /4一0二—三/);
+    assert.match(view.document.querySelector(".training-reviews").textContent, /Review example逾期/);
+    assert.equal(view.document.querySelector(".training-contest a").textContent, "Round 13");
+    const recent = [...view.document.querySelectorAll("button")].find((button) => button.textContent === "最近12场");
+    await act(async () => recent.click());
+    assert.match(view.document.querySelector("canvas").getAttribute("aria-label"), /12 场/);
+    await act(async () => [...view.document.querySelectorAll("button")].find((button) => button.textContent === "进入今日计划").click());
+    assert.equal(view.window.location.pathname, "/today");
+    assert.equal(view.document.querySelector("h1").textContent, "今日计划");
+    assert.equal(calls.at(-1)[0], "today_snapshot");
+    assert.doesNotMatch(view.document.body.textContent, /外站推题|计划新题|获取推荐/);
+  } finally { await view.cleanup(); }
 });
 
 test("Normal navigation pushes and popstate enters Review focus with isolated chrome", { concurrency: false }, async () => {
@@ -3304,6 +3354,59 @@ test("Settings saves optional arbitrary-minute weekly defaults without touching 
   } finally { await view.cleanup(); }
 });
 
+test("OJ sync retains saved account statistics on failure", { concurrency: false }, async () => {
+  const calls = [];
+  let fail = true;
+  let account = null;
+  const saved = { platform: "codeforces", handle: "tourist", rating: 1443, complete: true,
+    syncedAt: "2026-12-06T15:00:00Z", revision: "revision", acceptedCount: 8 };
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
+    if (command === "weekly_acm_budget") return { monday: null, tuesday: null, wednesday: null, thursday: null, friday: null, saturday: null, sunday: null };
+    if (command === "today_snapshot") return null;
+    if (command === "oj_accounts") return account ? [account] : [];
+    if (command === "sync_oj_account") {
+      calls.push([command, args]);
+      if (fail) return Promise.reject("oj_remote_unavailable");
+      account = saved;
+      return account;
+    }
+    throw new Error(`unexpected command ${command}`);
+  }, "/settings");
+  try {
+    const disclosure = (title) => [...view.document.querySelectorAll("summary")].find((item) => item.textContent === title);
+    const open = async (title) => {
+      const summary = disclosure(title);
+      await act(async () => { summary.parentElement.open = true; await new Promise((resolve) => setTimeout(resolve, 0)); });
+      await settle();
+      return summary.parentElement;
+    };
+    const accounts = await open("OJ 账号同步");
+    const [form] = accounts.querySelectorAll("form");
+    assert.equal(accounts.querySelectorAll("form").length, 3);
+    const input = form.querySelector("input");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value").set.call(input, "tourist");
+      input.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => form.querySelector('[type="submit"]').click());
+    await settle();
+    assert.equal(input.value, "tourist");
+    assert.match(form.textContent, /暂时无法访问平台/);
+    fail = false;
+    await act(async () => form.querySelector('[type="submit"]').click());
+    await settle();
+    assert.match(form.textContent, /tourist · 8 道已通过/);
+    assert.deepEqual(calls[1], ["sync_oj_account", { input: { platform: "codeforces", handle: "tourist" }, vaultContext: managerFixture.context }]);
+    fail = true;
+    await act(async () => form.querySelector('[type="submit"]').click());
+    await settle();
+    assert.match(form.textContent, /8 道已通过/);
+
+  } finally { await view.cleanup(); }
+});
+
 test("Knowledge discovers Markdown, loads Fresh detail, and changes understanding only after confirmation", {
   concurrency: false,
 }, async () => {
@@ -3356,6 +3459,63 @@ test("Knowledge discovers Markdown, loads Fresh detail, and changes understandin
     assert.match(view.document.body.textContent, /历史最高：\s*基本理解/);
     await act(async () => relatedProblem.click()); await settle();
     assert.equal(view.window.location.pathname, "/problems/id/1");
+  } finally { await view.cleanup(); }
+});
+
+test("Knowledge groups by folders below the configured root and searches across categories", {
+  concurrency: false,
+}, async () => {
+  const nodes = [
+    { knowledgeNodeId: "kmp", displayName: "KMP", vaultRelativePath: "Study/Knowledge/字符串/KMP/KMP.md" },
+    { knowledgeNodeId: "basic", displayName: "二分", vaultRelativePath: "Study/Knowledge/基础算法/二分.md" },
+    { knowledgeNodeId: "advanced", displayName: "二分", vaultRelativePath: "Study/Knowledge/基础算法/进阶/二分.md" },
+    { knowledgeNodeId: "index", displayName: "复习索引", vaultRelativePath: "Study/Knowledge/复习索引.md" },
+  ].map((node) => ({ ...node, contentDigest: "a".repeat(64), locationState: "ready" }));
+  const calls = [];
+  const workspace = { ...configuredWorkspace, knowledgeRootPath: "c:\\Vault\\Study\\Knowledge" };
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace };
+    if (command === "knowledge_index") {
+      calls.push(args);
+      return { nodes: nodes.filter((node) => node.vaultRelativePath.includes(args.input.query)), locationAnomalies: [], identityConflicts: [] };
+    }
+    if (command === "knowledge_detail") return { node: nodes.find((node) => node.knowledgeNodeId === args.input.knowledgeNodeId), understanding: null, incoming: [], outgoing: [], relatedProblems: [] };
+    if (command === "knowledge_reevaluation_suggestion") return { knowledgeNodeId: args.input.knowledgeNodeId, shouldSuggest: false, qualifyingProblemCount: 0 };
+    throw new Error(`unexpected command ${command}`);
+  }, "/knowledge");
+  try {
+    const headings = () => [...view.document.querySelectorAll(".knowledge-directory-group h3")].map((heading) => heading.textContent);
+    const rows = () => [...view.document.querySelectorAll(".knowledge-note-row")];
+    assert.deepEqual(new Set(headings()), new Set(["字符串1", "基础算法2", "知识库根目录1"]));
+    assert.equal(rows().find((row) => row.textContent === "KMP").querySelector("small"), null);
+    assert.doesNotMatch(view.document.querySelector(".knowledge-directory").textContent, /Study\/Knowledge|\.md/);
+
+    const category = view.document.querySelector("#knowledge-category");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.window.HTMLSelectElement.prototype, "value").set.call(category, "folder:基础算法");
+      category.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+    assert.deepEqual(headings(), ["基础算法2"]);
+    assert.deepEqual(new Set(rows().map((row) => row.querySelector("small").textContent)), new Set(["分类根目录", "进阶"]));
+    await act(async () => rows().find((row) => row.querySelector("small").textContent === "进阶").click());
+    await settle();
+    assert.equal(view.document.querySelector(".knowledge-note-path").textContent, nodes[2].vaultRelativePath);
+    assert.equal(view.document.querySelector('.knowledge-note-row[aria-current="true"] strong').textContent, "二分");
+    assert.equal(view.document.activeElement.id, "knowledge-detail-title");
+
+    const search = view.document.querySelector("#knowledge-search");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value").set.call(search, "字符串/KMP");
+      search.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => search.form.dispatchEvent(new view.window.Event("submit", { bubbles: true, cancelable: true })));
+    await settle();
+    assert.deepEqual(headings(), ["字符串1"]);
+    assert.deepEqual(calls.at(-1), { input: { query: "字符串/KMP" }, vaultContext: managerFixture.context });
+    await act(async () => [...search.form.querySelectorAll("button")].find((button) => button.textContent === "清空").click());
+    await settle();
+    assert.equal(rows().length, nodes.length);
   } finally { await view.cleanup(); }
 });
 
@@ -3594,6 +3754,7 @@ test("Problem library selection marks membership, batches only checked items, an
     if (command === "foundation_status") return { status: "ready", core: "acm-os" };
     if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
     if (command === "contest_detail") return detail;
+    if (command === "contest_library_list_contest_placements") return [];
     if (command === "preview_problem_library") return { title: "Contest", problems: ["A", "B", "C"].map((index, i) => ({ problemId: i + 1, index, title: "Problem " + index, alreadyAdded: members.has(i + 1) })) };
     if (command === "add_problem_library_items") { added.push(args.input); args.input.problemIds.forEach((id) => members.add(id)); return null; }
     throw new Error("unexpected command " + command);
@@ -3627,6 +3788,22 @@ test("Problem library selection marks membership, batches only checked items, an
     await act(async () => [...panel.querySelectorAll("button")].find((b) => b.textContent === "取消").click());
     assert.equal(added.length, 1);
     assert.equal(view.document.querySelector('[aria-label="加入我的题库"]'), null);
+    // After a removal, the server still returns the full contest with that item unchecked.
+    members.delete(1);
+    await act(async () => open().click()); await settle();
+    panel = view.document.querySelector('[aria-label="加入我的题库"]');
+    assert.match(panel.textContent, /共 3 道比赛题/);
+    assert.match(panel.textContent, /移出个人题库不会删除比赛题目/);
+    const restoredChoices = panel.querySelectorAll('input[type="checkbox"]');
+    assert.equal(restoredChoices[0].checked, false);
+    assert.equal(restoredChoices[0].disabled, false);
+    assert.equal(restoredChoices[1].checked, true);
+    await act(async () => restoredChoices[0].click());
+    await act(async () => [...panel.querySelectorAll("button")].find((b) => b.textContent === "加入我的题库（1）").click()); await settle();
+    assert.deepEqual(added[1].problemIds, [1]);
+    assert.equal(panel.querySelectorAll('input[type="checkbox"]').length, 3);
+    assert.equal(panel.querySelectorAll('input[type="checkbox"]')[0].checked, true);
+    assert.equal(panel.querySelectorAll('input[type="checkbox"]')[2].checked, false);
   } finally { await view.cleanup(); }
 });
 
@@ -3800,7 +3977,7 @@ test("Learning calendar counts repeated VP separately, preserves daily problem t
 test("Learning calendar shows history, overdue and future reviews and ignores stale month replies", { concurrency: false }, async () => {
   const snapshot = { planId: "calendar-plan", localDate: "2026-10-09", budgetMinutes: 60, plannedMinutes: 0, overBudgetMinutes: 0, reviewOnlyStreak: 0, entries: [] };
   const entries = [
-    { date: "2026-10-08", problemId: "51", problemTitle: "Recorded learning", kind: "study", status: "completed", dueDate: null, judgement: null },
+    { date: "2026-10-08", problemId: "51", problemTitle: "Recorded learning", kind: "upsolve", status: "completed", dueDate: null, judgement: null },
     { date: "2026-10-08", problemId: "51", problemTitle: "Recorded learning", kind: "library_added", status: "completed", dueDate: null, judgement: null },
     { date: "2026-10-08", problemId: "51", problemTitle: "Recorded learning", kind: "early_check", status: "completed", dueDate: "2026-10-08", judgement: "partial" },
     { date: "2026-10-08", problemId: "54", problemTitle: "Just added", kind: "library_added", status: "completed", dueDate: null, judgement: null },
@@ -3843,11 +4020,14 @@ test("Learning calendar shows history, overdue and future reviews and ignores st
 
     await act(async () => day("2026-10-08").click());
     assert.match(detail().textContent, /Recorded learning/);
-    assert.equal(day("2026-10-08").getAttribute("aria-label"), "2026-10-08，做题 2 道，待复习 0 道");
-    assert.match(root.querySelector(".calendar-overview").textContent, /本月做题 3 道 · 待复习 2 道/);
+    assert.equal(day("2026-10-08").getAttribute("aria-label"), "2026-10-08，做题 2 道，待复习 0 道，补题/总结 1");
+    assert.match(root.querySelector(".calendar-overview").textContent, /本月做题 3 道（含补题与总结 2 道） · 待复习 2 道/);
+    assert.deepEqual([...detail().querySelectorAll("h4")].slice(1, 3).map((heading) => heading.textContent), ["补题与总结 1", "做题与复习记录 1"]);
+    await act(async () => root.querySelector('[aria-controls="calendar-day-details"]').click());
+    assert.equal(view.document.activeElement, detail().querySelector("h3"));
     const doneLinks = detail().querySelectorAll("a.calendar-problem-link");
     assert.equal(doneLinks.length, 2, "same-day activities share one problem row");
-    assert.match(doneLinks[0].textContent, /学习完成.*首次做题记录.*提前检验.*部分掌握/);
+    assert.match(doneLinks[0].textContent, /补题完成.*首次做题记录.*提前检验.*部分掌握/);
     assert.equal(doneLinks[1].getAttribute("href"), "/problems/id/54");
     assert.match(doneLinks[1].textContent, /Just added.*查看题解/);
     assert.doesNotMatch(detail().textContent, /Next cold start/);

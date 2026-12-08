@@ -1,4 +1,4 @@
-export type NormalPage = "today" | "calendar" | "contests" | "problems" | "knowledge" | "reward" | "settings";
+export type NormalPage = "home" | "today" | "calendar" | "contests" | "problems" | "knowledge" | "reward" | "settings";
 
 export type AppRoute =
   | { kind: "normal"; page: NormalPage }
@@ -9,6 +9,8 @@ export type AppRoute =
   | { kind: "notFound"; pathname: string };
 
 const NORMAL_ROUTES: Readonly<Record<string, NormalPage>> = {
+  "/": "home",
+  "/home": "home",
   "/today": "today",
   "/calendar": "calendar",
   "/contests": "contests",
@@ -20,9 +22,6 @@ const NORMAL_ROUTES: Readonly<Record<string, NormalPage>> = {
 
 export function parseAppRoute(pathname: string): AppRoute {
   const normalized = normalizePathname(pathname);
-  if (normalized === "/") {
-    return { kind: "normal", page: "today" };
-  }
   const normalPage = NORMAL_ROUTES[normalized];
   if (normalPage) {
     return { kind: "normal", page: normalPage };

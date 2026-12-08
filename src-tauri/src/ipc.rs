@@ -955,14 +955,14 @@ pub struct TodayAcceptSuggestionInput {
 }
 
 #[cfg(feature = "desktop-e2e")]
-fn command_local_date() -> Result<acm_os_domain::LocalDate, ()> {
+pub(crate) fn command_local_date() -> Result<acm_os_domain::LocalDate, ()> {
     let path = std::env::var_os("ACM_OS_E2E_DATE_FILE").ok_or(())?;
     let value = std::fs::read_to_string(path).map_err(|_| ())?;
     acm_os_domain::LocalDate::parse_iso(value.trim()).map_err(|_| ())
 }
 
 #[cfg(not(feature = "desktop-e2e"))]
-fn command_local_date() -> Result<acm_os_domain::LocalDate, ()> {
+pub(crate) fn command_local_date() -> Result<acm_os_domain::LocalDate, ()> {
     acm_os_infrastructure::current_local_date()
 }
 

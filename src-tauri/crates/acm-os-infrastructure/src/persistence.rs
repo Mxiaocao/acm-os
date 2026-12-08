@@ -1,6 +1,8 @@
 mod learning_calendar;
 mod contest_participation;
 mod single_problem;
+mod oj_practice;
+mod legacy_training;
 
 const MAX_EXACT_REWARD_AMOUNT: i64 = 9_007_199_254_740_991;
 const MAX_PENDING_REWARD_SOURCES: usize = 256;
@@ -7699,11 +7701,11 @@ impl acm_os_application::ProblemLibraryPort for DatabaseRuntime {
         .ok_or(ContestReadError::NotFound)?;
         let rows: Vec<(i64, String, String, bool)> = sqlx::query_as(
             "SELECT p.id, pi.external_problem_key, p.title, \
-                EXISTS(SELECT 1 FROM problem_library_items li WHERE li.problem_id = p.id) \
+                (p.deleted_at_utc IS NULL AND EXISTS(SELECT 1 FROM problem_library_items li WHERE li.problem_id = p.id)) \
              FROM contest_problems cp JOIN problems p ON p.id = cp.problem_id \
              JOIN problem_external_identities pi ON pi.problem_id = p.id \
                AND pi.platform = 'codeforces' AND pi.external_contest_key = ?2 \
-             WHERE cp.contest_id = ?1 AND p.deleted_at_utc IS NULL ORDER BY cp.ordinal",
+             WHERE cp.contest_id = ?1 ORDER BY cp.ordinal",
         )
         .bind(contest_id)
         .bind(contest.contest_id().to_string())
@@ -7771,7 +7773,7 @@ impl acm_os_application::ProblemLibraryPort for DatabaseRuntime {
         .ok_or(ContestReadError::NotFound)?;
         for problem_id in problem_ids {
             let belongs: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM contest_problems cp JOIN problems p ON p.id = cp.problem_id WHERE cp.contest_id = ?1 AND cp.problem_id = ?2 AND p.deleted_at_utc IS NULL)",
+                "SELECT EXISTS(SELECT 1 FROM contest_problems cp WHERE cp.contest_id = ?1 AND cp.problem_id = ?2)",
             )
             .bind(contest_id).bind(problem_id).fetch_one(&mut *tx).await
             .map_err(|_| ContestReadError::Unavailable)?;
@@ -7792,6 +7794,10 @@ impl acm_os_application::ProblemLibraryPort for DatabaseRuntime {
                         .bind(problem_id).bind(date.to_iso_string()).execute(&mut *tx).await.map_err(|_| ContestReadError::Unavailable)?;
                 }
             }
+            // Removing a library item never removes it from its original contest.
+            // Restore visibility only for the explicitly selected items, retaining their history.
+            sqlx::query("UPDATE problems SET deleted_at_utc = NULL WHERE id = ?1")
+                .bind(problem_id).execute(&mut *tx).await.map_err(|_| ContestReadError::Unavailable)?;
         }
         tx.commit().await.map_err(|_| ContestReadError::Unavailable)
     }
@@ -11404,6 +11410,10 @@ async fn validate_schema_contract(
             | 36
             | 37
             | 38
+            | 39
+            | 40
+            | 41
+            | 42
     ) {
         return Err(StartupRecoveryReason::UnsupportedSchema {
             found: schema_version,
@@ -11562,6 +11572,12 @@ async fn validate_schema_contract(
     }
     if schema_version >= 38 {
         learning_calendar::validate_contract(pool).await?;
+    }
+    if schema_version >= 39 {
+        oj_practice::validate_contract(pool).await?;
+    }
+    if matches!(schema_version, 40 | 41) {
+        legacy_training::validate_contract(pool, schema_version == 41).await?;
     }
     if schema_version >= 35 {
         validate_table_columns(
@@ -12357,6 +12373,22 @@ fn expected_schema_objects(schema_version: i64) -> Vec<(String, String, String)>
     }
     if schema_version >= 38 {
         expected_objects.push(("table".to_owned(), "library_completion_dates".to_owned(), "library_completion_dates".to_owned()));
+        expected_objects.sort();
+    }
+    if schema_version >= 39 {
+        for table in ["oj_accounts", "oj_accepted_problems"] {
+            expected_objects.push(("table".to_owned(), table.to_owned(), table.to_owned()));
+        }
+        expected_objects.sort();
+    }
+    if matches!(schema_version, 40 | 41) {
+        for table in ["training_plan_settings", "training_plan_items"] {
+            expected_objects.push(("table".to_owned(), table.to_owned(), table.to_owned()));
+        }
+        expected_objects.sort();
+    }
+    if schema_version == 41 {
+        expected_objects.push(("table".to_owned(), "training_plan_route".to_owned(), "training_plan_route".to_owned()));
         expected_objects.sort();
     }
     expected_objects
@@ -13353,6 +13385,8 @@ async fn validate_table_columns(
         "problem_library_items" => "PRAGMA table_xinfo('problem_library_items')",
         "contest_participations" => "PRAGMA table_xinfo('contest_participations')",
         "library_completion_dates" => "PRAGMA table_xinfo('library_completion_dates')",
+        "oj_accounts" => "PRAGMA table_xinfo('oj_accounts')",
+        "oj_accepted_problems" => "PRAGMA table_xinfo('oj_accepted_problems')",
         "contest_placements" => "PRAGMA table_xinfo('contest_placements')",
         "contest_external_identities" => "PRAGMA table_xinfo('contest_external_identities')",
         "problem_external_identities" => "PRAGMA table_xinfo('problem_external_identities')",
@@ -13932,7 +13966,7 @@ mod tests {
 
     #[test]
     fn production_migrator_embeds_the_special_version() {
-        assert_eq!(supported_schema_version(), 38);
+        assert_eq!(supported_schema_version(), 42);
         assert!(MIGRATOR.version_exists(SPECIAL_FK_OFF_MIGRATION_VERSION));
     }
 
@@ -14140,11 +14174,11 @@ mod tests {
             inspect_schema_version(&runtime_pool)
                 .await
                 .expect("version"),
-            38
+            42
         );
-        validate_schema_contract(&runtime_pool, 38)
+        validate_schema_contract(&runtime_pool, 42)
             .await
-            .expect("schema 38 contract");
+            .expect("schema 42 contract");
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
                 "SELECT COUNT(*) FROM problem_external_identities \
@@ -14160,7 +14194,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
     }
 
@@ -14393,7 +14427,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let mut draft = contest_draft();
         draft.slots = ["A", "B", "C", "D", "E1", "E2", "F"]
@@ -14577,14 +14611,14 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap().clone();
-        sqlx::raw_sql("ALTER TABLE problems DROP COLUMN deleted_at_utc; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; DELETE FROM _sqlx_migrations WHERE version >= 35; UPDATE app_metadata SET schema_generation = 34;").execute(&pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE problems DROP COLUMN deleted_at_utc; DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; DELETE FROM _sqlx_migrations WHERE version >= 35; UPDATE app_metadata SET schema_generation = 34;").execute(&pool).await.unwrap();
         validate_schema_contract(&pool, 34).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         assert_eq!(upgraded.list_lightweight_problems().await.unwrap().len(), 2);
         let pool = upgraded._pool.as_ref().unwrap();
@@ -14604,7 +14638,7 @@ mod tests {
                 .unwrap(),
             2
         );
-        validate_schema_contract(pool, 38).await.unwrap();
+        validate_schema_contract(pool, 42).await.unwrap();
         pool.close().await;
         drop(upgraded);
         let restarted = start_database(directory.path()).await;
@@ -14617,16 +14651,20 @@ mod tests {
     #[tokio::test]
     async fn problem_library_soft_delete_preserves_history_and_restarts() {
         use acm_os_application::{ProblemLibraryTarget, ProblemLibraryPort};
+        use acm_os_domain::LocalDate;
         let directory = TempDir::new().unwrap();
         let runtime = start_database(directory.path()).await;
         let mut draft = contest_draft();
         draft.slots[0].title = "Problem A".into();
         runtime.persist_manifest(&draft).await.unwrap();
+        runtime.persist_first_snapshot(&snapshot("A", "source", "<p>Original statement</p>")).await.unwrap();
         let preview = runtime.preview_problem_library(&draft.contest).await.unwrap();
         let id = preview.problems[0].problem_id;
-        runtime.add_problem_library_items(&draft.contest, &[id]).await.unwrap();
+        let original_date = LocalDate::parse_iso("2026-09-30").unwrap();
+        runtime.add_problem_library_items_on_date(&draft.contest, &[id], Some(original_date)).await.unwrap();
         assert_eq!(runtime.list_lightweight_problems().await.unwrap()[0].title, "Problem A");
         let pool = runtime._pool.as_ref().unwrap();
+        let added_at: String = sqlx::query_scalar("SELECT added_at_utc FROM problem_library_items WHERE problem_id = ?1").bind(id).fetch_one(pool).await.unwrap();
         sqlx::query("INSERT INTO problem_completion_occurrences (id, problem_id, semantic_kind) VALUES ('00000000-0000-0000-0000-000000000001', ?1, 'learning_completion')")
             .bind(id).execute(pool).await.unwrap();
         let learning_before: (String, String) = sqlx::query_as("SELECT learning_status, learning_status_since_utc FROM problem_learning_states WHERE problem_id = ?1")
@@ -14640,8 +14678,9 @@ mod tests {
         runtime.delete_problem(&ProblemLibraryTarget::Canonical(id)).await.unwrap();
         assert_eq!(sqlx::query_scalar::<_, String>("SELECT deleted_at_utc FROM problems WHERE id = ?1").bind(id).fetch_one(pool).await.unwrap(), timestamp);
         assert!(runtime.list_lightweight_problems().await.unwrap().is_empty());
-        assert!(!runtime.preview_problem_library(&draft.contest).await.unwrap().problems.iter().any(|p| p.problem_id == id));
-        assert_eq!(runtime.add_problem_library_items(&draft.contest, &[id]).await, Err(ContestReadError::NotFound));
+        let removed_preview = runtime.preview_problem_library(&draft.contest).await.unwrap();
+        assert_eq!(removed_preview.problems.len(), preview.problems.len());
+        assert!(!removed_preview.problems.iter().find(|p| p.problem_id == id).unwrap().already_added);
         for invalid in [0, -1, i64::MAX] {
             assert_eq!(runtime.delete_problem(&ProblemLibraryTarget::Canonical(invalid)).await, Err(ContestReadError::NotFound));
         }
@@ -14656,10 +14695,61 @@ mod tests {
         pool.close().await;
         drop(runtime);
         let restarted = start_database(directory.path()).await;
-        assert_eq!(restarted.status(), &StartupGateStatus::Ready { schema_version: 38 });
+        assert_eq!(restarted.status(), &StartupGateStatus::Ready { schema_version: 42 });
         assert!(restarted.list_lightweight_problems().await.unwrap().is_empty());
         assert_eq!(restarted.contest_detail(&draft.contest).await.unwrap(), contest_before);
         assert_eq!(sqlx::query_scalar::<_, String>("SELECT deleted_at_utc FROM problems WHERE id = ?1").bind(id).fetch_one(restarted._pool.as_ref().unwrap()).await.unwrap(), timestamp);
+        assert!(!restarted.preview_problem_library(&draft.contest).await.unwrap().problems[0].already_added);
+        // Only explicit selection restores the item; a later date must not rewrite its history.
+        restarted.add_problem_library_items_on_date(&draft.contest, &[id, id], Some(LocalDate::parse_iso("2026-10-01").unwrap())).await.unwrap();
+        let restored = restarted.preview_problem_library(&draft.contest).await.unwrap();
+        assert_eq!(restored.problems.len(), 2);
+        assert!(restored.problems[0].already_added);
+        assert!(!restored.problems[1].already_added);
+        assert_eq!(restarted.list_lightweight_problems().await.unwrap().len(), 1);
+        assert_eq!(restarted.contest_detail(&draft.contest).await.unwrap(), contest_before);
+        let restored_pool = restarted._pool.as_ref().unwrap();
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT added_at_utc FROM problem_library_items WHERE problem_id = ?1").bind(id).fetch_one(restored_pool).await.unwrap(), added_at);
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT local_date FROM library_completion_dates WHERE problem_id = ?1").bind(id).fetch_one(restored_pool).await.unwrap(), original_date.to_iso_string());
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT sanitized_html FROM problem_statement_snapshots WHERE problem_id = ?1").bind(id).fetch_one(restored_pool).await.unwrap(), "<p>Original statement</p>");
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM problem_completion_occurrences WHERE problem_id = ?1").bind(id).fetch_one(restored_pool).await.unwrap(), 1);
+        restored_pool.close().await;
+        drop(restarted);
+        let restored_restart = start_database(directory.path()).await;
+        assert!(restored_restart.preview_problem_library(&draft.contest).await.unwrap().problems[0].already_added);
+        assert_eq!(restored_restart.list_lightweight_problems().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn problem_library_restore_is_atomic_scoped_and_preserves_unselected_items() {
+        use acm_os_application::{ProblemLibraryTarget, ProblemLibraryPort};
+        let directory = TempDir::new().unwrap();
+        let runtime = start_database(directory.path()).await;
+        let draft = contest_draft();
+        runtime.persist_manifest(&draft).await.unwrap();
+        let preview = runtime.preview_problem_library(&draft.contest).await.unwrap();
+        let ids: Vec<_> = preview.problems.iter().map(|p| p.problem_id).collect();
+        runtime.add_problem_library_items(&draft.contest, &ids).await.unwrap();
+        for id in &ids { runtime.delete_problem(&ProblemLibraryTarget::Canonical(*id)).await.unwrap(); }
+        let pool = runtime._pool.as_ref().unwrap();
+        sqlx::raw_sql("CREATE TRIGGER reject_second_restore BEFORE UPDATE OF deleted_at_utc ON problems WHEN OLD.id = (SELECT MAX(problem_id) FROM problem_library_items) AND NEW.deleted_at_utc IS NULL BEGIN SELECT RAISE(ABORT, 'test restore failure'); END").execute(pool).await.unwrap();
+        assert_eq!(runtime.add_problem_library_items(&draft.contest, &ids).await, Err(ContestReadError::Unavailable));
+        assert!(runtime.list_lightweight_problems().await.unwrap().is_empty());
+        assert!(runtime.preview_problem_library(&draft.contest).await.unwrap().problems.iter().all(|p| !p.already_added));
+        sqlx::query("DROP TRIGGER reject_second_restore").execute(pool).await.unwrap();
+        assert_eq!(runtime.add_problem_library_items(&draft.contest, &[ids[0], i64::MAX]).await, Err(ContestReadError::NotFound));
+        assert!(runtime.list_lightweight_problems().await.unwrap().is_empty());
+        let foreign_contest = acm_os_domain::CodeforcesContestIdentity::new(1980).unwrap();
+        assert_eq!(runtime.add_problem_library_items(&foreign_contest, &[ids[0]]).await, Err(ContestReadError::NotFound));
+        let other_directory = TempDir::new().unwrap();
+        let other_runtime = start_database(other_directory.path()).await;
+        other_runtime.persist_manifest(&draft).await.unwrap();
+        runtime.add_problem_library_items(&draft.contest, &[ids[0]]).await.unwrap();
+        let restored = runtime.preview_problem_library(&draft.contest).await.unwrap();
+        assert!(restored.problems[0].already_added);
+        assert!(!restored.problems[1].already_added);
+        assert!(other_runtime.list_lightweight_problems().await.unwrap().is_empty());
+        assert!(other_runtime.preview_problem_library(&draft.contest).await.unwrap().problems.iter().all(|p| !p.already_added));
     }
 
     #[tokio::test]
@@ -14668,15 +14758,15 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE library_completion_dates; DROP TABLE contest_participations; ALTER TABLE problems DROP COLUMN deleted_at_utc; DELETE FROM _sqlx_migrations WHERE version >= 36; UPDATE app_metadata SET schema_generation = 35;").execute(pool).await.unwrap();
+        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; ALTER TABLE problems DROP COLUMN deleted_at_utc; DELETE FROM _sqlx_migrations WHERE version >= 36; UPDATE app_metadata SET schema_generation = 35;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 35).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 38 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
         let pool = upgraded._pool.as_ref().unwrap();
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM problems WHERE deleted_at_utc IS NULL").fetch_one(pool).await.unwrap(), 2);
-        validate_schema_contract(pool, 38).await.unwrap();
+        validate_schema_contract(pool, 42).await.unwrap();
     }
 
     fn contest_draft() -> ContestImportDraft {
@@ -17071,17 +17161,17 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         runtime.persist_manifest(&contest_draft()).await.unwrap();
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE library_completion_dates; DROP TABLE contest_participations; DELETE FROM _sqlx_migrations WHERE version >= 37; UPDATE app_metadata SET schema_generation = 36;").execute(pool).await.unwrap();
+        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DELETE FROM _sqlx_migrations WHERE version >= 37; UPDATE app_metadata SET schema_generation = 36;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 36).await.unwrap();
         pool.close().await; drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 38 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
         let (start, end) = acm_os_application::learning_calendar::calendar_month_range(2026, 10).unwrap();
         assert!(upgraded.calendar_contest_participations(start, end).await.unwrap().is_empty());
         let pool = upgraded._pool.as_ref().unwrap();
-        validate_schema_contract(pool, 38).await.unwrap();
+        validate_schema_contract(pool, 42).await.unwrap();
         sqlx::query("ALTER TABLE contest_participations RENAME COLUMN kind TO broken_kind").execute(pool).await.unwrap();
-        assert!(validate_schema_contract(pool, 38).await.is_err());
+        assert!(validate_schema_contract(pool, 42).await.is_err());
     }
 
     #[tokio::test]
@@ -17139,19 +17229,19 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let runtime = start_database(directory.path()).await;
         let pool = runtime._pool.as_ref().unwrap();
-        sqlx::raw_sql("DROP TABLE library_completion_dates; DELETE FROM _sqlx_migrations WHERE version = 38; UPDATE app_metadata SET schema_generation = 37;").execute(pool).await.unwrap();
+        sqlx::raw_sql("DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DELETE FROM _sqlx_migrations WHERE version >= 38; UPDATE app_metadata SET schema_generation = 37;").execute(pool).await.unwrap();
         validate_schema_contract(pool, 37).await.unwrap();
         pool.close().await;
         drop(runtime);
         let upgraded = start_database(directory.path()).await;
-        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 38 });
+        assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
         assert!(upgraded.library_completion_dates().await.unwrap().is_empty());
         let pool = upgraded._pool.as_ref().unwrap();
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_completion_dates").fetch_one(pool).await.unwrap();
         assert_eq!(count, 0);
-        validate_schema_contract(pool, 38).await.unwrap();
+        validate_schema_contract(pool, 42).await.unwrap();
         sqlx::query("ALTER TABLE library_completion_dates RENAME COLUMN local_date TO broken_date").execute(pool).await.unwrap();
-        assert!(validate_schema_contract(pool, 38).await.is_err());
+        assert!(validate_schema_contract(pool, 42).await.is_err());
     }
 
     #[tokio::test]
@@ -17217,6 +17307,10 @@ mod tests {
             .with_timezone(&chrono::Utc).to_rfc3339();
         sqlx::query("UPDATE review_cycles SET created_at_utc = ?1, next_due_local_date = '2026-10-08' WHERE id = ?2")
             .bind(created).bind(&cycle_id).execute(pool).await.unwrap();
+        let today = acm_os_domain::LocalDate::parse_iso("2026-10-09").unwrap();
+        let (start, end) = calendar_month_range(2026, 10).unwrap();
+        let before_plan = runtime.load_learning_calendar(start, end, today).await.unwrap();
+        assert!(before_plan.iter().any(|e| e.kind == "study" && e.date == "2026-10-08"));
         let plan_id = uuid::Uuid::now_v7().to_string();
         sqlx::query("INSERT INTO today_plans (id, local_date, budget_minutes, planned_minutes, over_budget_minutes, review_only_streak) VALUES (?1, '2026-10-08', 60, 60, 0, 0)")
             .bind(&plan_id).execute(pool).await.unwrap();
@@ -17226,11 +17320,9 @@ mod tests {
             sqlx::query("INSERT INTO review_attempts (id, problem_id, review_cycle_id, attempt_type, attempt_status, scheduled_due_local_date, started_early, judgement_rule_version, completed_at_utc, completed_local_date, judgement) VALUES (?1, ?2, ?3, 'early_check', ?4, '2026-10-08', 1, 1, '2026-10-08T10:00:00Z', '2026-10-08', 'mastered')")
                 .bind(uuid::Uuid::now_v7().to_string()).bind(problem_id).bind(&cycle_id).bind(status).execute(pool).await.unwrap();
         }
-        let today = acm_os_domain::LocalDate::parse_iso("2026-10-09").unwrap();
-        let (start, end) = calendar_month_range(2026, 10).unwrap();
         let records = runtime.load_learning_calendar(start, end, today).await.unwrap();
         assert_eq!(records.len(), 3, "study deduplication, one completed review, one overdue review");
-        assert_eq!(records.iter().filter(|e| e.kind == "study").count(), 1);
+        assert_eq!(records.iter().filter(|e| e.kind == "upsolve").count(), 1);
         assert!(records.iter().any(|e| e.kind == "early_check" && e.date == "2026-10-08" && e.judgement.as_deref() == Some("mastered")));
         assert!(records.iter().any(|e| e.status == "scheduled" && e.date == "2026-10-09" && e.due_date.as_deref() == Some("2026-10-08")));
         sqlx::query("UPDATE review_cycles SET next_due_local_date = '2026-11-01' WHERE id = ?1").bind(&cycle_id).execute(pool).await.unwrap();
@@ -17252,7 +17344,7 @@ mod tests {
         let history = runtime.load_learning_calendar(start, end, today).await.unwrap();
         assert_eq!(history.len(), 2);
         assert!(history.iter().all(|e| e.date == "2026-10-08"));
-        assert!(history.iter().any(|e| e.kind == "study"));
+        assert!(history.iter().any(|e| e.kind == "upsolve"));
         assert!(history.iter().any(|e| e.kind == "early_check"));
     }
 
@@ -17735,8 +17827,8 @@ mod tests {
              ALTER TABLE _contests_schema_25 RENAME TO contests;\
              DROP TABLE problems;\
              ALTER TABLE _problems_schema_25 RENAME TO problems;\
-             DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items;\
-             DELETE FROM _sqlx_migrations WHERE version BETWEEN 26 AND 38;\
+             DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items;\
+             DELETE FROM _sqlx_migrations WHERE version BETWEEN 26 AND 42;\
              UPDATE app_metadata SET schema_generation = 25 WHERE singleton = 1;",
         )
         .execute(&mut *transaction)
@@ -17937,23 +18029,23 @@ mod tests {
 
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = runtime._pool.as_ref().expect("ready database pool");
         let ledger_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
             .fetch_one(pool)
             .await
             .expect("migration ledger");
-        assert_eq!(ledger_count, 38);
+        assert_eq!(ledger_count, 42);
         let schema_generation: i64 =
             sqlx::query_scalar("SELECT schema_generation FROM app_metadata WHERE singleton = 1")
                 .fetch_one(pool)
                 .await
                 .expect("schema generation");
-        assert_eq!(schema_generation, 38);
-        validate_schema_contract(pool, 38)
+        assert_eq!(schema_generation, 42);
+        validate_schema_contract(pool, 42)
             .await
-            .expect("generation 38 schema contract");
+            .expect("generation 42 schema contract");
         verify_integrity(pool).await.expect("database integrity");
     }
 
@@ -17984,7 +18076,7 @@ mod tests {
                  COALESCE(year, 0), COALESCE(ordinal, 0) \
              ); \
              ALTER TABLE problems DROP COLUMN deleted_at_utc; \
-             DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; \
+             DROP TABLE oj_accepted_problems; DROP TABLE oj_accounts; DROP TABLE library_completion_dates; DROP TABLE contest_participations; DROP TABLE problem_library_items; \
              DELETE FROM _sqlx_migrations WHERE version >= 34; \
              UPDATE app_metadata SET schema_generation = 33 WHERE singleton = 1;",
         )
@@ -18037,12 +18129,12 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
-        validate_schema_contract(pool, 38)
+        validate_schema_contract(pool, 42)
             .await
-            .expect("schema 38 contract");
+            .expect("schema 42 contract");
         let years: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT identities.external_contest_key, p.year_id, y.value \
              FROM contest_placements p \
@@ -18205,7 +18297,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
         let ids_after: (i64, i64, String, String) = sqlx::query_as(
@@ -18267,7 +18359,7 @@ mod tests {
             .fetch_one(pool)
             .await
             .expect("highest successful migration"),
-            38
+            42
         );
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
@@ -18299,13 +18391,13 @@ mod tests {
                 .expect("integrity check"),
             "ok"
         );
-        validate_schema_contract(pool, 38)
+        validate_schema_contract(pool, 42)
             .await
-            .expect("schema 38 contract after migration");
+            .expect("schema 42 contract after migration");
         drop(upgraded);
         assert_eq!(
             start_database(directory.path()).await.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
     }
 
@@ -18602,7 +18694,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded database pool");
         let preserved: (String, String, String, String, String, String, String) = sqlx::query_as(
@@ -18734,12 +18826,12 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = upgraded._pool.as_ref().expect("upgraded pool");
-        validate_schema_contract(pool, 38)
+        validate_schema_contract(pool, 42)
             .await
-            .expect("schema 38 contract");
+            .expect("schema 42 contract");
         verify_integrity(pool).await.expect("schema 25 integrity");
         let facts_after: (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM contests), \
@@ -19186,7 +19278,7 @@ mod tests {
         let upgraded = start_database(directory.path()).await;
         assert_eq!(
             upgraded.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let restored = upgraded
             .load_today_snapshot(day)
@@ -19221,7 +19313,7 @@ mod tests {
             .file_name()
             .expect("backup filename")
             .to_string_lossy()
-            .starts_with("schema-10-to-38-"));
+            .starts_with("schema-10-to-42-"));
     }
 
     #[tokio::test]
@@ -24542,7 +24634,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
     }
 
@@ -24612,7 +24704,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = restarted._pool.as_ref().expect("ready database pool");
         let (status, resolved_at, current_digest): (String, Option<String>, String) =
@@ -24645,7 +24737,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = restarted._pool.as_ref().expect("ready database pool");
         let (status, resolved_at, current_digest): (String, Option<String>, String) =
@@ -24690,7 +24782,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let (status, stored_digest): (String, String) = sqlx::query_as(
             "SELECT co.operation_status, fb.content_digest \
@@ -24855,7 +24947,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
     }
 
@@ -25067,7 +25159,7 @@ mod tests {
             .await
             .expect("older restore candidate preview");
         assert_eq!(preview.schema_version, 22);
-        assert_eq!(preview.supported_schema_version, 38);
+        assert_eq!(preview.supported_schema_version, 42);
         assert!(preview.migration_required);
         assert!(!preview.overwrites_markdown);
     }
@@ -25549,7 +25641,7 @@ mod tests {
         let restarted = start_database(directory.path()).await;
         assert_eq!(
             restarted.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let restored_budget: Option<i64> =
             sqlx::query_scalar("SELECT budget_minutes FROM weekly_acm_budgets WHERE weekday = 1")
@@ -25641,7 +25733,7 @@ mod tests {
             .file_name()
             .and_then(|value| value.to_str())
             .is_some_and(
-                |name| name.starts_with(&format!("daily-{}-schema-38-", today.to_iso_string()))
+                |name| name.starts_with(&format!("daily-{}-schema-42-", today.to_iso_string()))
             ));
         let backup_pool = connect_read_only(&published[0])
             .await
@@ -25901,7 +25993,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
 
         let backup_directory = directory.path().join("backups").join("pre-migration");
@@ -25935,7 +26027,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let runtime_pool = runtime._pool.as_ref().expect("migrated database pool");
         let workspace_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspace_settings")
@@ -25967,6 +26059,92 @@ mod tests {
         .await
         .expect("inspect version one backup");
         assert_eq!(workspace_table_exists, 0);
+    }
+
+    #[tokio::test]
+    async fn upgrade_removes_retired_training_tables_and_preserves_accounts_and_notes() {
+        use acm_os_application::oj_practice::{Platform, Store, SyncBatch};
+        use acm_os_application::single_problem::{SingleProblemDraft, SingleProblemPort};
+        use acm_os_application::ContestReadPort;
+
+        for version in [40, 41] {
+            let directory = TempDir::new().unwrap();
+            let runtime = start_database(directory.path()).await;
+            let (vault, _, _) = configure_temporary_workspace(&runtime, &directory).await;
+            let draft = SingleProblemDraft::manual(
+                "Saved exercise",
+                "",
+                "018f0d8e-4a5b-7c6d-8e9f-0123456789ab",
+                Some(1400),
+                "Sample statement",
+            )
+            .unwrap();
+            let problem_id = runtime.import_single_problem(&draft).await.unwrap();
+            let binding = acm_os_application::create_personal_note_by_id(&runtime, problem_id)
+                .await
+                .unwrap();
+            let note_path = vault.join(&binding.vault_relative_path);
+            let note_bytes = fs::read(&note_path).unwrap();
+            let account = runtime
+                .save_sync(
+                    Platform::Codeforces,
+                    None,
+                    SyncBatch {
+                        handle: "example".into(),
+                        rating: Some(1350),
+                        cursor: 10,
+                        complete: true,
+                        accepted: ["123/A".into()].into_iter().collect(),
+                    },
+                )
+                .await
+                .unwrap();
+
+            let pool = runtime.pool().unwrap();
+            sqlx::raw_sql(include_str!("../migrations/0040_create_training_plan.sql"))
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO training_plan_items (week, day, position, platform, problem_key, title, url, difficulty, band, status, independent)
+                VALUES ('2026-12-07', '2026-12-07', 0, 'codeforces', '123/A', 'Retired recommendation',
+                'https://codeforces.com/problemset/problem/123/A', 1000, 'main', 'queued', 0)")
+                .execute(pool).await.unwrap();
+            if version == 41 {
+                sqlx::raw_sql(include_str!("../migrations/0041_create_training_plan_route.sql"))
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                sqlx::query("INSERT INTO training_plan_route VALUES (1, 1350, '2026-12-07', 0)")
+                    .execute(pool)
+                    .await
+                    .unwrap();
+            }
+            sqlx::query("DELETE FROM _sqlx_migrations WHERE version > ?1")
+                .bind(version)
+                .execute(pool)
+                .await
+                .unwrap();
+            pool.close().await;
+            drop(runtime);
+
+            let upgraded = start_database(directory.path()).await;
+            assert_eq!(upgraded.status(), &StartupGateStatus::Ready { schema_version: 42 });
+            let retired_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('training_plan_items', 'training_plan_settings', 'training_plan_route')")
+                .fetch_one(upgraded.pool().unwrap()).await.unwrap();
+            assert_eq!(retired_count, 0);
+            assert_eq!(upgraded.account(Platform::Codeforces).await.unwrap(), Some(account));
+            let detail = upgraded.canonical_problem_detail(&problem_id.to_string()).await.unwrap();
+            assert_eq!(detail.personal_note.unwrap().vault_relative_path, binding.vault_relative_path);
+            assert_eq!(fs::read(note_path).unwrap(), note_bytes);
+
+            let backups = files_under(&directory.path().join("backups/pre-migration"));
+            assert_eq!(backups.len(), 1);
+            let backup = connect_read_only(&backups[0]).await.unwrap();
+            assert_eq!(inspect_schema_version(&backup).await.unwrap(), version);
+            let saved_keys: Vec<String> = sqlx::query_scalar("SELECT problem_key FROM training_plan_items")
+                .fetch_all(&backup).await.unwrap();
+            assert_eq!(saved_keys, ["123/A"]);
+        }
     }
 
     #[tokio::test]
@@ -26752,7 +26930,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
 
         let blocked = acquire_startup_lock(directory.path(), Duration::from_millis(75)).await;
@@ -27183,7 +27361,7 @@ mod tests {
         let runtime = start_database(directory.path()).await;
         assert_eq!(
             runtime.status(),
-            &StartupGateStatus::Ready { schema_version: 38 }
+            &StartupGateStatus::Ready { schema_version: 42 }
         );
         let pool = runtime._pool.as_ref().expect("ready pool");
         sqlx::raw_sql(

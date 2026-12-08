@@ -61,17 +61,17 @@ impl LearningCalendarPort for DatabaseRuntime {
             .as_ref()
             .ok_or(TodaySnapshotError::PersistenceUnavailable)?;
         // One read statement gives a consistent snapshot across all sources.
-        // DISTINCT combines study completions in a plan and cycle creation for
-        // the same problem/day. Review completions use their recorded local date.
+        // Plan completions and cycle creation share one study record per problem and day.
+        // Keep an explicit upsolve when both sources describe the same activity.
         let rows: Vec<(String, i64, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
             r#"
             WITH study_days AS (
-                SELECT tp.local_date AS date, e.problem_id
+                SELECT tp.local_date AS date, e.problem_id, e.reason = 'upsolve' AS upsolve
                 FROM today_plan_entries e JOIN today_plans tp ON tp.id = e.today_plan_id
                 WHERE e.entry_status = 'completed'
                   AND e.reason IN ('continue_learning', 'relearn', 'upsolve')
-                UNION
-                SELECT date(rc.created_at_utc, 'localtime'), rc.problem_id FROM review_cycles rc
+                UNION ALL
+                SELECT date(rc.created_at_utc, 'localtime'), rc.problem_id, 0 FROM review_cycles rc
             ), events AS (
                 SELECT COALESCE(cd.local_date, date(li.added_at_utc, 'localtime')) AS date,
                        p.id AS problem_id, p.title AS problem_title,
@@ -82,9 +82,11 @@ impl LearningCalendarPort for DatabaseRuntime {
                 WHERE li.origin = 'explicit' OR cd.problem_id IS NOT NULL
                 UNION ALL
                 SELECT s.date, p.id AS problem_id, p.title AS problem_title,
-                       'study' AS kind, 'completed' AS status,
+                       CASE WHEN MAX(s.upsolve) = 1 THEN 'upsolve' ELSE 'study' END AS kind,
+                       'completed' AS status,
                        NULL AS due_date, NULL AS judgement
                 FROM study_days s JOIN problems p ON p.id = s.problem_id
+                GROUP BY s.date, p.id, p.title
                 UNION ALL
                 SELECT ra.completed_local_date, p.id, p.title,
                        ra.attempt_type, 'completed', ra.scheduled_due_local_date, ra.judgement

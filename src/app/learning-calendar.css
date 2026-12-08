@@ -22,6 +22,7 @@
 .calendar-day__counts { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: .75rem; line-height: 1.4; }
 .calendar-day__empty { color: var(--ink-muted); font-size: .8rem; }
 .calendar-count--completed { color: var(--success); }
+.calendar-count--followup { color: #875529; }
 .calendar-count--review { color: var(--accent); }
 .calendar-count--contest, .calendar-day__contests { color: #80517d; }
 .calendar-day__contests { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: .75rem; line-height: 1.4; }
@@ -39,7 +40,7 @@
 .calendar-legend > span::before { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; content: ""; }
 .calendar-legend small { color: var(--ink-muted); }
 .calendar-detail { min-width: 0; margin-top: 24px; border-top: 1px solid var(--line); padding-top: 24px; scroll-margin-top: 24px; }
-.calendar-detail h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 20px; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.calendar-detail h3 { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 20px; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 .calendar-detail h3 > span { padding: 3px 8px; border-radius: var(--radius-sm); background: #eee3e8; color: var(--accent); font-size: .75rem; }
 .calendar-detail h4 { display: flex; align-items: center; gap: 8px; margin: 20px 0 10px; font-size: .85rem; }
 .calendar-detail h4 > span { color: var(--ink-muted); font-weight: 400; }

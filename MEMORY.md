@@ -1,8 +1,27 @@
 # ACM-OS 项目记忆
 
-更新日期：2026-10-26，时区 Asia/Shanghai。本文是接续开发的入口；源码改变后应更新对应条目。
+更新日期：2026-12-08，时区 Asia/Shanghai。本文是接续开发的入口；源码改变后应更新对应条目。
 
 ## 1. 当前状态
+
+- 2026-12-08 整理知识库索引。笔记按当前知识目录的一级文件夹分组，支持分类筛选、全库名称或路径搜索。行内显示标题及必要的子目录，完整路径在详情中显示。宽窗口并排显示列表与详情，窄窗口上下排列。沿用现有的 Markdown 索引与工作区 IPC。
+- 2026-12-08 已打开 [知识库桌面预览](output/knowledge-list-preview/ACM-OS-知识库预览.exe)。以独立示例 Vault 的 9 篇 Markdown 检查搜索、清空和详情切换。[预览截图](output/knowledge-list-preview/knowledge-library.png)
+
+- 2026-12-07 用户确认 ACM-OS 以查看训练状态和维护笔记为主，选新题交给外部平台或 AI。已移除外站推题和按评分生成的周训练计划。数据库结构 42 删除原推题题单、设置和阶段路线。保留三站账号同步、题库、个人 Markdown 与知识笔记、本地今日任务和复习。
+
+- 2026-12-07 已打开 [当前状态与笔记预览](output/status-notes-cleanup/ACM-OS-状态与笔记预览.exe)。新建独立 Vault，实测结构 42 无推题表。上一版预览曾在独立示例 Vault 实测三站公开账号同步、总览过题统计、入口移除和个人 Markdown 创建。
+
+- 开发源码默认首页为「训练总览」。首页展示三站已同步过题与平台分布、Codeforces Rating 历史、今日已有计划进度、本周记录及待复习。「今日」用于执行和管理来自本地题库的学习任务和复习。首页数据读取不会生成今日计划。
+
+- 学习月历展示每日做题总数及其中的「补题/总结」数量。当天记录列出做题与复习、补题与总结，并链接到已有题目和题解。同日同题只计一次。已打开 [月历桌面预览](output/calendar-followup-preview/ACM-OS-月历预览.exe)。
+
+- 2026-12-07 按用户要求撤回知识分支视图。知识库恢复原有笔记索引列表、搜索与关联详情。
+
+- 2026-12-07 已启动 [训练总览桌面预览](output/training-overview-preview/ACM-OS-训练总览预览.exe)。预览使用独立标识和示例 Vault，已用三站公开示例账号验证过题分布、Codeforces 200 场真实计分比赛的曲线和最近 12 场切换；示例工作区当天 1 道训练记录，首页访问前后今日计划数均为 0。窗口停在训练总览，正式安装未被替换。
+
+- “设置 → OJ 账号同步”按 Vault 绑定 Codeforces、AtCoder 用户名和洛谷数字 UID，手动同步公开过题，显示最近同步、过题数及可用的 Rating。已安装程序和公开发布见下方记录。
+
+- 2026-10-27 修复从个人题库移出后比赛选题入口也缺题的问题。比赛查询显示完整题单，已移出的题标为“未加入”且可重新选入；恢复可见性和整批入库原子执行，保留原做题日期、首次入库时间、题面、学习/复习与笔记。按钮改为“移出题库”并明确只影响个人题库。无数据库结构迁移，先前移出的比赛题无需重导即可在选题入口显示。本机应用和本轮验证结果另记。
 
 - 2026-10-26 已公开发布 [v0.1.3](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.3)，重新查询确认为 latest、非草稿及非预发布。源码与标签对应 `c7382405353733ecd2f6becba1714610c9b53a08`，包含手动比赛成功后清空和原题/原比赛调用系统浏览器两项修复。应用与 Rust workspace 版本 0.1.3，结构仍为 38。Windows x64 安装包、免安装 ZIP 和 SHA256SUMS 三个附件均核对服务器大小、uploaded 状态及 SHA-256；旧 v0.1.0/v0.1.1/v0.1.2 附件保持不变。安装包 SHA-256：`df410c87797610df68134391a0e0ea72055e9089594e6a51a8e310684172f67f`；ZIP：`bb4ed827385066b722ad8f158f6b8a6a70be4997b02954bb74d6d566928232ad`。正式 EXE 版本资源 0.1.3，哈希 `61940412e60e20736b2b9b6c363ac86a6f19b4f3d4de7a2760af8642e0dc0324`，与 ZIP 内程序一致。本机仍运行此前同日的 0.1.2 修复构建，本轮未再次替换安装目录；发布后文档提交不移动标签或改变二进制来源。
 
@@ -55,6 +74,8 @@
 15. 提示词入口标题仅为“Prompt”。默认模板按用户最新说明使用单美元符号 `$...$` 写公式；短代码与主逻辑集中在单行；中文与英文或数字之间不加空格（代码、公式等语法所需空格保留）。题解必须有逐步跟踪样例变量、从小数据扩大规模的路线，以及标准推导；前置知识以链接列表为主，额外题目介绍后附可靠原题链接。模板内包含适用于题解的去 AI 味写作规则。
 16. 用户通常做完题才加入题库；首次主动入库默认视为入库当天做过的题；2026-10-22 用户要求允许忘记当天入库后的补录，入库时可顺便填写实际做题日期（默认今天），月历也可调整首次做题记录；比赛选题同批共用日期，不同日期可分批加入。月历展示每天做题数、题目列表和“查看题解”链接；同一天同一道题的入库、学习与复习只计一道，保留活动与复习判定说明。
 17. 月历增加当日比赛，现场/实时参赛与赛后 VP 分开计场次，按实际本地开始日期归属，跨午夜只计一场。同一原比赛可有多次参赛记录；导入、收藏、补题不代表参赛。参赛时间、赛内 AC 数及总题数手动记录，原比赛日期与旧赛后快照不用于推测 VP 成绩或日期。比赛场次、赛内 AC 与现有做题数分别展示，避免重复计数；旧比赛不自动补记参赛历史。
+18. 比赛保存完整题单，个人题库是主动选择管理的题目集合。从题库移出不应影响原比赛题单、题面及选题入口；被移出的比赛题仍应显示为“未加入”，可重新选入，保留原做题日期、首次入库时间、学习/复习和笔记记录。重复导入比赛本身不恢复题库成员。
+19. 新题推荐交给外部平台或 AI，ACM-OS 聚焦个人状态和笔记。账号同步用于展示已有战绩。保留本地题库、已有做题记录和复习流程。
 
 ## 3. 功能与源码定位
 
@@ -66,37 +87,43 @@
 | 个人题库 | 比赛选题入库、独立单题导入、入库时填写实际做题日期、搜索、预览、基础编辑与软删除 | [ProblemLibrary.tsx](src/app/ProblemLibrary.tsx)、[SingleProblemImport.tsx](src/app/SingleProblemImport.tsx)、[ProblemActions.tsx](src/app/ProblemActions.tsx) |
 | 单题后端 | 输入验证、强身份去重、原子入库、首次题面快照 | [应用用例](src-tauri/crates/acm-os-application/src/single_problem.rs)、[持久化](src-tauri/crates/acm-os-infrastructure/src/persistence/single_problem.rs)、[IPC 包装](src/ipc/single-problem.ts) |
 | 学习与复习 | 补题、学习、首次冷启动、提前检查、长期复习、帮助记录、失败原因与历史 | [Domain](src-tauri/crates/acm-os-domain/src/lib.rs)、[Application](src-tauri/crates/acm-os-application/src/lib.rs)、`shells.tsx` 中 `ReviewFocusShell` |
+| 训练总览 | 默认首页，三站过题分布、Codeforces Rating 曲线、当日计划进度、本周训练与待复习 | [TrainingOverview.tsx](src/app/TrainingOverview.tsx)、[TrainingRating.tsx](src/app/TrainingRating.tsx)、[应用统计](src-tauri/crates/acm-os-application/src/training_overview.rs)、[IPC](src-tauri/src/training_overview_ipc.rs) |
 | 今日 | 时间预算、任务重排、完成、建议、预览重新规划；展示真实摘要 | `shells.tsx` 的今日页面、[TodayOverview.tsx](src/app/TodayOverview.tsx) |
-| 学习月历 | 首次主动入库默认计入当天，支持实际做题日期补录/修改、按日按题去重、题解链接、历史学习与复习、当前下一次到期安排 | [LearningCalendar.tsx](src/app/LearningCalendar.tsx)、[日期补录表单](src/app/CalendarCompletionEditor.tsx)、[日期计算](src/app/calendar-dates.ts)、[月历持久化](src-tauri/crates/acm-os-infrastructure/src/persistence/learning_calendar.rs) |
+| OJ 账号同步 | 三站公开过题同步、通过题数与可用 Rating | [账号设置](src/app/OjPracticePanels.tsx)、[IPC](src/ipc/oj-practice.ts)、[应用用例](src-tauri/crates/acm-os-application/src/oj_practice.rs)、[平台数据源](src-tauri/crates/acm-os-infrastructure/src/oj_practice.rs)、[持久化](src-tauri/crates/acm-os-infrastructure/src/persistence/oj_practice.rs) |
+| 学习月历 | 做题和补题总结统计、当天记录与题解入口、首次实际做题日期补录及修改、历史复习及下次到期安排 | [LearningCalendar.tsx](src/app/LearningCalendar.tsx)、[日期补录表单](src/app/CalendarCompletionEditor.tsx)、[日期计算](src/app/calendar-dates.ts)、[月历持久化](src-tauri/crates/acm-os-infrastructure/src/persistence/learning_calendar.rs) |
 | 知识与 Obsidian | Markdown 发现、搜索、理解等级、关联解析、打开笔记与外部图谱、绑定异常修复 | `shells.tsx` 中 `KnowledgePage`、[knowledge_index.rs](src-tauri/crates/acm-os-infrastructure/src/knowledge_index.rs)、[knowledge.ts](src/ipc/knowledge.ts) |
 | 个人笔记阅读与 Prompt | 原文顺序、题意完整显示、其他章节默认折叠；“题解”下的方法文字打开独立正文弹窗，支持公式、代码、表格；刷新外部编辑；上方个人 Markdown 区域可在创建笔记前复制 Prompt | [PersonalNotePanel.tsx](src/app/PersonalNotePanel.tsx)、[Prompt 入口](src/app/NotePromptPanel.tsx)、[提示词模板](src/app/note-prompt.ts)、[笔记样式](src/app/personal-note.css)、[Markdown 解析](src-tauri/crates/acm-os-infrastructure/src/markdown.rs) |
 | 奖励 | 启用模式、XP/金币/等级、合格复习奖励、自定义兑换与退款记录 | `shells.tsx` 中 `RewardPage`、[reward.ts](src/ipc/reward.ts)、Domain 与持久化中的奖励策略 |
 | 外观 | 樱花粉样式、月历布局、书架与图标素材 | [app.css](src/app/app.css)、[sakura-theme.css](src/app/sakura-theme.css)、[learning-calendar.css](src/app/learning-calendar.css)、[图标配置](src-tauri/tauri.conf.json) |
 
-路由定义见 [routing.ts](src/app/routing.ts)：`/today`、`/calendar`、`/contests`、`/problems`、`/knowledge`、`/reward`、`/settings`。题目详情同时支持外部题号路由与内部 ID 路由；专注复习使用 `/review/:attemptId`。
+路由见 [routing.ts](src/app/routing.ts)。启动首页 `/home`（`/` 同义），普通页面包括 `/today`、`/calendar`、`/contests`、`/problems`、`/knowledge`、`/reward` 和 `/settings`。题目详情支持外部题号及内部 ID 路由，专注复习使用 `/review/:attemptId`。
 
 ## 4. 数据和业务规则
 
 - React 通过类型化 IPC 调用后端，不持有通用 SQL 或文件系统写权限。Domain 处理纯规则，Application 编排用例，Infrastructure 负责数据库、文件和网络实现，Tauri 负责组合与 DTO 边界。
 - SQLite 保存身份、学习状态、计划、复习历史与奖励等系统事实；Vault 内 Markdown 保存个人题解与知识内容。数据库备份不覆盖 Markdown 文件。
-- 当前源码与本机当前工作区数据库结构版本均为 38；此前公开的 v0.1.1 为 36。其他工作区在后续挂载时由启动流程迁移。`contest_participations`（37）和 `library_completion_dates`（38）均走正式迁移与结构校验；开发验证使用临时数据库，本机应用由程序启动执行迁移，不直接修改用户数据库绕过契约。
+- 当前源码数据库结构为 42，本机安装工作区最后记录为 38，此前公开的 v0.1.1 为 36。`contest_participations`（37）、`library_completion_dates`（38）、`oj_accounts` 和 `oj_accepted_problems`（39）均走正式迁移与结构校验。42 号迁移删除原推题的 `training_plan_settings`、`training_plan_items` 和 `training_plan_route`。保留 40、41 号迁移的校验和，用于兼容旧 Vault 的升级及备份恢复。既有工作区启动升级时先备份，再移除这三张表。
+- 外站同步保存账号、当前 Rating（来源提供时）、进度和通过题目标识。Codeforces 和 AtCoder 增量读取，洛谷用公开练习页的已通过列表更新快照。回写前重新检查工作区上下文。同步与解绑只写外站数据，外站 AC 不作为月历做题、主动入库、学习完成、复习或发奖事实。
+- 首页平台过题合计按各站同步数量相加，未绑定的平台显示无数据，部分同步单独标识。Codeforces Rating 历史仅查询当前 Vault 已绑定的账号，按账号修订号在内存缓存一小时；离线首次打开时使用已保存的当前 Rating，曲线可稍后重试。本周训练沿用月历事实，周一至周日按同一天、同一道题合并，仅计已完成记录；待复习来自月历已安排的复习，含归到今天的逾期题。
 - `problems.id` 是稳定内部身份。修改显示标题或来源 URL 不改变外部身份，也不自动重新抓取题面。
 - 比赛题目与个人题库成员分开；比赛导入不会默认把所有题目加入个人题库。
 - 独立单题导入使用已有表，不创建空比赛、placement 或比赛题目关系。无 URL 的手动题目使用内部 `acmos://local-problem/...` 地址，界面不应提供该地址的“原题网站”链接。
 - 去重依赖平台与外部身份，不按相似标题合并。重复导入保持首次成功题面及原始元数据，并恢复对应题库可见性。
 - 导入日期来自 `problems.created_at_utc`，按本地日期显示；不是“本次打开日期”，也不是再次加入题库的时间。前端没有日期数据时显示未记录。
 - 题库搜索使用题面提取的文本；展示只插入安全文本与 KaTeX 生成的公式，不能直接把来源 HTML 放进列表。
-- 题目软删除保留历史及笔记；删除题库题目与删除个人题解是不同操作。当前没有通用回收站 UI。
+- “移出题库”沿用软删除可见性标记，保留题库成员历史行、做题日期及笔记；比赛查询不应据此过滤题目，比赛选题入口按“成员存在且未移出”判断是否已加入。显式重新选入才清除标记，恢复与整批入库在同一事务中完成，不重写原日期或生成新题目。移出题库与删除个人题解是不同操作。当前没有通用回收站 UI。
 - 月历查询只读，不生成新的今日计划。历史来源为首次做题（优先采用 `library_completion_dates.local_date` 用户填写的日期（入库或月历修改），否则采用 `problem_library_items.origin = 'explicit'` 的 `added_at_utc` 本地日期）、计划完成、复习周期创建和已完成复习；同一天同一道题只计一道，月汇总为各日做题数之和。重复导入或恢复软删除保留首次入库及手动做题日期；修改实际日期仅移动首次做题记录，不改变入库/导入时间、学习或复习历史、计划、奖励和 Markdown。日期范围为 1900-01-01 至今天，明确保存为本地日期；旧迁移成员也可手动补录，但不自动猜测其历史。比赛导入和创建笔记本身不计做题。`legacy` 迁移成员缺少可靠主动入库时间，不凭迁移数据补记。题库列表的首次导入日期仍采用 `problems.created_at_utc`，与月历首次入库日期用途不同。软删除保留历史记录，但被删除题目的详情可能不可用。未来展示每题当前下一次复习，逾期汇总到今天。不能将其描述为完整未来复习模拟或原始 OJ 做题日志。
 - 学习状态包括待学、待补题、学习中、等待冷启动、重学、长期复习。复习依据记录的事实判定掌握程度，不代表软件自动编译提交并验证 OJ AC。
+- 月历「补题与总结」统计已完成的补题及学习。同日同题有明确完成的补题任务时显示「补题完成」，其他学习完成记录显示「学习完成」。这些题已计入做题总数。总结内容沿用个人题解，创建 Markdown 本身不计完成。
 - Vault 切换使用后端上下文和 epoch 隔离；业务调用沿用现有 IPC 包装，不能绕过旧上下文拒绝机制。
 - 参赛记录属于当前 Vault，使用 UUID 稳定标识，保存重试按相同 ID 更新，同一比赛/本地日期/开始时间不可重复登记；修改成绩不新增参赛。日期和时间保存为明确的本地开始事实，不受原比赛举办时间影响。AC 数可留空，0 是明确成绩，总题数可留空；有总题数时 AC 不得超过它。记录不改赛后快照、个人题库、学习状态、计划或奖励。删除比赛时保留参赛标题与事实，外键设空，月历显示“比赛已删除”且不提供失效跳转；删除单次参赛记录则移除该次场次。
 
 ## 5. 已知范围和未确认事项
 
+- 外站账号同步为手动操作。AtCoder 提交来自 AtCoder Problems，历史较长时可以分批同步。洛谷的公开练习页过题列表用于显示过题数。
 - 自动题面导入围绕 Codeforces；其他来源走手动录入，不能宣称已实现通用多 OJ 抓取。
 - 题目没有持久化算法标签字段；列表不得伪造标签或缺失的评分。
-- 知识图谱按钮打开 Obsidian 原生图谱，需要启用 Obsidian CLI；本应用没有内置自由图谱画布。
+- 知识图谱按钮打开 Obsidian 原生图谱，需要启用 Obsidian CLI。
 - 赛后分析是粘贴文本及固定结构解析，没有接入自动生成式 AI 服务。
 - 个人题解的 AI 入口只展示和复制 Prompt，没有内置模型调用、文件上传、材料自动拼接或 AI 结果自动写入。自定义 Prompt 存在 Obsidian Markdown 的二级章节中，应用只读；没有时提供默认模板。题面、截图/PDF 等在外部 AI 对话中补充；结果由用户检查并存入 Obsidian，保留原属性与个人记录后刷新。章节与方法正文按当前 Markdown 的 Rust UTF-8 字节边界提取，通过现有工作区 IPC 返回；前端过滤 HTML 后渲染，不直接访问文件。
 - 奖励模式与复习奖励已接入；“学会题目奖励”虽有后端策略，但不能据此承诺标记学会自动发奖。完整逐条账本展示也未完成。
@@ -105,6 +132,22 @@
 - 后续重构、标签、统计、签名、自动更新等只是可能的改进方向，尚无新的任务授权。
 
 ## 6. 验证记录与常用命令
+
+2026-12-07 知识分支回退验证。重新运行前端构建、完整 DOM 94 项和 `git diff --check`，均通过。回归覆盖知识库列表与详情、学习月历和账号同步。
+
+2026-12-07 学习月历补题与总结验证。锁定依赖 Rust workspace 410 项通过，3 项网络用例按常规套件忽略。完整 DOM 94 项、样式与日期等检查 31 项、边界 5 项和静态检查、前端及 Tauri debug 构建通过。Rust 核对同日补题与学习合并、补录日期不移动学习与复习事实。独立预览实测 12 月 7 日做题 2 道、补题与总结 1 道，并从当天记录打开已有 Markdown 题解所在页面。日志在 `output/calendar-followup-preview/`。
+
+2026-12-07 清理旧推题表的本轮验证。锁定依赖 Rust workspace 410 项通过，3 项网络用例按常规套件忽略。回归实测有旧题单的 40、41 版工作区升级至 42，保留账号、题库条目和 Markdown 字节，迁移前备份可读。边界 5 项及静态检查、前端及 Tauri debug 构建通过。新版桌面预览的新建工作区查询确认没有题单三表。日志在 `output/status-notes-cleanup/`。
+
+2026-12-07 移除推题的本轮验证。锁定依赖 Rust workspace 409 项通过，3 项网络用例按常规套件忽略。完整 DOM 94 项、样式/可访问性/路由/日期/i18n 31 项、边界 5 项及静态检查、前端和独立 Tauri debug 构建通过。临时数据库覆盖账号同步、解绑、Vault 隔离与旧题单保留。桌面使用独立示例 Vault 验证三站同步、首页统计、入口移除及 Markdown 创建和读取。日志在 `output/status-notes-preview/`。
+
+2026-12-07 阶段规则迁移验证。Rust workspace 413 项通过，3 项真实网络用例按常规套件忽略。覆盖阶段题量与难度、过题权重与候选排序、40→41 的旧题单保留、确认与同步事务。完整 DOM 95 项、样式/可访问性/路由/日期/i18n 31 项、边界 5 项与静态检查通过，前端和 Tauri debug 构建通过。
+
+2026-12-07 首版周训练验证：Rust workspace 首轮非 Infrastructure 130 项通过；修正新增用例的候选排除参数后，Infrastructure 定向回归及完整套件 281 项通过（3 项网络用例忽略），覆盖 39→40 迁移、事务同步、只读预算、跨 Vault 与重启。完整 DOM 95 项、样式/可访问性/路由/日期/i18n 31 项、边界 5 项与静态检查通过。前端构建和独立桌面预览通过，本次在示例 Vault 使用真实 Codeforces 题库，账号 AC 核销用测试账户数据验证。未替换正式安装，未进行完整桌面 E2E 或公开发布。日志位于 `output/weekly-training/` 与 `output/weekly-training-preview/`。
+
+2026-12-07 训练总览本轮验证：锁定依赖 Rust workspace 410 项通过，常规套件忽略 3 项网络用例；完整 DOM 94 项、Vault UI 6 项、奖励 UI 21 项、样式/可访问性/路由/日期/i18n 31 项、边界 5 项及静态检查通过。前端及独立 Tauri debug 构建通过，使用公开账号完成桌面示例验证。未重跑完整桌面 E2E 或发布。日志位于 `output/training-overview/` 和 `output/training-overview-preview/`。
+
+2026-12-07 外站练习本轮验证：锁定依赖的 Rust workspace 409 项通过，常规套件跳过 3 项网络用例，随后单独使用真实 Codeforces、AtCoder 和洛谷公开账号及题库执行新增的适配器用例，3 站均可生成推荐。完整 DOM 93 项、样式/可访问性/路由/日期 27 项、架构边界 5 项及静态检查通过，前端构建通过。验证使用临时数据库和公开账号，未替换安装程序或发布。日志位于 `output/oj-practice/`。
 
 2026-10-26 v0.1.3 发布本轮实际验证：完整锁定依赖 Rust workspace 405 项通过、2 项真实网络用例忽略；完整 DOM 92 项、样式/可访问性/路由/日期 27 项、边界 5 项及静态检查通过；前端、release/NSIS 构建通过。资源版本 0.1.3，ZIP 内容仅程序/README/VERSION，ZIP 内 EXE 哈希与构建一致；三个上传附件的大小、uploaded 状态、服务器 SHA-256 与本地一致。发布后独立查询确认为 public latest，旧三版附件保持不变。源码及 v0.1.3 标签已推送；本轮未替换本机程序，未进行真实 OJ/Obsidian 人工联动或完整桌面 E2E。记录在 `output/release-v0.1.3/`，没有将此前验证当成本轮结果。
 
@@ -169,7 +212,7 @@ npm run tauri -- build --bundles nsis
 
 ## 7. Windows 开发与发布经验
 
-- DOM 测试的 Vite runner 会监听文件；不要与 native 构建同时运行，已遇到监听正在链接的 DLL 导致 `EBUSY`。先结束 native 测试/构建，再跑 DOM 验证。
+- DOM 测试的 Vite runner 已关闭文件监听。历史上监听正在链接的 DLL 曾导致 `EBUSY`。
 - 可执行文件正在运行时可能被锁定。不要强制关闭用户正在填写内容的旧版本；人工验收产物使用清楚的新名称，并核实实际路径。
 - 之前的验收程序多在 `src-tauri/target/calendar-acceptance/`，这些是 debug 产物，不是 GitHub 发布的 release 安装包。
 - GitHub 下载打包工具时，Tauri 的网络请求未自动采用 Git 的代理设置。必要时仅在当前构建进程中使用机器现有网络代理，不将凭据写进仓库。

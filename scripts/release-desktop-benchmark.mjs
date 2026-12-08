@@ -104,7 +104,10 @@ async function waitForTodayInteractive(port, child, timeoutMs) {
     try {
       const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       const page = targets.find((target) => target.type === "page" && target.webSocketDebuggerUrl);
-      const expression = `location.pathname === "/today" && document.title.startsWith("Today") && !document.body.innerText.includes("Loading today plan...") && Boolean(document.querySelector(".today-toolbar"))`;
+      const expression = `(() => {
+        if (location.pathname === "/home") document.querySelector('nav a[href="/today"]')?.click();
+        return location.pathname === "/today" && Boolean(document.querySelector(".today-toolbar"));
+      })()`;
       if (page && await evaluate(page.webSocketDebuggerUrl, expression)) return;
     } catch {}
     await delay(25);

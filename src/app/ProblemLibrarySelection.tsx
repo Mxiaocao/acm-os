@@ -42,6 +42,7 @@ export function ProblemLibrarySelection({ contestId, onClose }: { contestId: num
   return <section className="content-panel" aria-label="加入我的题库">
     <h2 ref={heading} tabIndex={-1}>加入我的题库</h2>
     <p>比赛题目已保存在比赛库。勾选你想学习、记录和管理的题目，再加入个人题库。</p>
+    <p className="system-caption">移出个人题库不会删除比赛题目，可在这里重新加入；重新加入会保留原做题日期和学习记录。</p>
     {preview ? <>
       <h3>{preview.title}</h3><p>共 {preview.problems.length} 道比赛题</p>
       <div className="manual-import-form library-completion-date">

@@ -1,5 +1,7 @@
 mod ipc;
+mod oj_practice_ipc;
 mod participation_ipc;
+mod training_overview_ipc;
 mod vault_ipc;
 mod vault_watcher;
 
@@ -37,6 +39,7 @@ pub fn run() {
             }
             app.manage(watcher);
             app.manage(manager);
+            app.manage(acm_os_infrastructure::oj_practice::PracticeHttp::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -45,6 +48,11 @@ pub fn run() {
             vault_ipc::open_vault,
             vault_ipc::preview_delete_vault,
             vault_ipc::delete_vault,
+            oj_practice_ipc::oj_accounts,
+            oj_practice_ipc::sync_oj_account,
+            oj_practice_ipc::disconnect_oj_account,
+            training_overview_ipc::training_overview,
+            training_overview_ipc::codeforces_rating_history,
             ipc::foundation_status,
             ipc::reward_activation_state,
             ipc::reward_account_summary,

@@ -9,7 +9,7 @@ import { CalendarCompletionEditor } from "./CalendarCompletionEditor";
 
 const kindLabels = {
   library_added: "calendar.libraryAdded",
-  study: "calendar.study", first_cold_start: "calendar.coldStart",
+  study: "calendar.study", upsolve: "calendar.upsolve", first_cold_start: "calendar.coldStart",
   long_term_review: "calendar.review", early_check: "calendar.earlyCheck",
 } as const;
 
@@ -25,6 +25,10 @@ function completedProblems(entries: LearningCalendarEntryDto[]) {
     groups.set(key, group);
   }
   return [...groups.values()];
+}
+
+function hasFollowup(activities: LearningCalendarEntryDto[]) {
+  return activities.some(({ kind }) => kind === "study" || kind === "upsolve");
 }
 const judgementLabels = {
   mastered: "calendar.mastered", partial: "calendar.partial", fail: "calendar.fail",
@@ -50,6 +54,7 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
   const focusDate = useRef<string | null>(null);
   const root = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
   const [year, monthNumber] = month.split("-").map(Number);
 
   useEffect(() => {
@@ -82,6 +87,10 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
     if (focus) focusDate.current = date;
     setSelected(date); setMonth(date.slice(0, 7));
   };
+  const showDayDetails = () => {
+    detailHeading.current?.focus({ preventScroll: true });
+    detailRef.current?.scrollIntoView?.({ block: "start" });
+  };
   const moveMonth = (offset: number, focus = false) => {
     const date = parseCalendarDate(selected);
     const next = new Date(year, monthNumber - 1 + offset, 1, 12);
@@ -108,6 +117,8 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
   const virtualCount = participations.length - liveCount;
   const selectedEntries = entries.filter((entry) => entry.date === selected);
   const completed = completedProblems(selectedEntries);
+  const followups = completed.filter(hasFollowup);
+  const otherCompleted = completed.filter((activities) => !hasFollowup(activities));
   const reviews = selectedEntries.filter((entry) => entry.status !== "completed");
   const cells = calendarMonthCells(year, monthNumber);
   const firstDayOffset = cells.findIndex(Boolean);
@@ -115,7 +126,8 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
     const day = entries.filter((entry) => entry.date === date);
     return completedProblems(day).length + day.filter((entry) => entry.status !== "completed").length;
   }));
-  const completedCount = completedProblems(entries).length;
+  const completedInMonth = completedProblems(entries);
+  const followupCount = completedInMonth.filter(hasFollowup).length;
   const reviewCount = entries.filter((entry) => entry.status !== "completed").length;
   const upcomingDates = [...new Set(entries.filter((entry) => entry.status !== "completed" && entry.date >= today).map((entry) => entry.date))].sort().slice(0, 7);
   const weekdayLabel = (date: string) => t((["calendar.sun", "calendar.mon", "calendar.tue", "calendar.wed", "calendar.thu", "calendar.fri", "calendar.sat"] as const)[parseCalendarDate(date).getDay()]);
@@ -147,7 +159,7 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
   return <section aria-labelledby="learning-calendar-title" className="learning-calendar" ref={root}>
     <div className="calendar-overview">
       <p>{t("calendar.description")}</p>
-      <p aria-live="polite">{loading ? t("calendar.loading") : failed ? t("calendar.error") : t("calendar.monthSummary", { done: completedCount, due: reviewCount })}</p>
+      <p aria-live="polite">{loading ? t("calendar.loading") : failed ? t("calendar.error") : t("calendar.monthSummary", { done: completedInMonth.length, due: reviewCount, followup: followupCount })}</p>
       {!loading && !failed ? <p>{t("calendar.contestSummary", { live: liveCount, vp: virtualCount, total: participations.length })}</p> : null}
     </div>
     <header className="learning-calendar__header">
@@ -157,6 +169,7 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
         <button aria-label={t("calendar.nextMonth")} className="secondary-action" disabled={month === "9998-12"} onClick={() => moveMonth(1)} type="button">{t("calendar.nextMonth")} →</button>
       </div>
       <div className="action-row">
+        <button className="secondary-action" aria-controls="calendar-day-details" type="button" onClick={showDayDetails}>{t("calendar.openDayDetails")}</button>
         <button className="secondary-action" disabled={loading || failed || editor !== null || selected > today} type="button" onClick={event => {
           openEditor(selected, event.currentTarget); detailRef.current?.scrollIntoView?.({ block: "start" });
         }}>{t("calendar.editCompletion")}</button>
@@ -175,16 +188,21 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
               </div>;
             }
             const dayEntries = entries.filter((entry) => entry.date === date);
-            const done = completedProblems(dayEntries).length;
+            const work = completedProblems(dayEntries);
+            const done = work.length;
+            const followup = work.filter(hasFollowup).length;
             const due = dayEntries.filter((entry) => entry.status !== "completed").length;
             const dayContests = participations.filter(record => record.localDate === date);
             const live = dayContests.filter(record => record.kind === "live").length;
             const vp = dayContests.length - live;
-            return <button aria-current={date === today ? "date" : undefined} aria-label={loading || failed ? date : t("calendar.daySummary", { date, done, due }) + (dayContests.length ? "，" + t("calendar.contestCounts", { live, vp }) : "")}
+            return <button aria-current={date === today ? "date" : undefined} aria-label={loading || failed ? date : t("calendar.daySummary", { date, done, due })
+              + (followup ? "，" + t("calendar.followupCount", { count: followup }) : "")
+              + (dayContests.length ? "，" + t("calendar.contestCounts", { live, vp }) : "")}
               aria-pressed={date === selected} className={`calendar-day${date === today ? " calendar-day--today" : ""}`}
               data-calendar-date={date} key={date} onClick={() => choose(date)} onKeyDown={(event) => handleDateKey(event, date)} tabIndex={date === selected ? 0 : -1} type="button">
               <span className="calendar-day__number">{Number(date.slice(-2))}</span>
               <span className="calendar-day__counts">{done > 0 ? <span className="calendar-count--completed">{t("calendar.doneCount", { count: done })}</span> : null}
+                {followup > 0 ? <span className="calendar-count--followup">{t("calendar.followupCount", { count: followup })}</span> : null}
                 {due > 0 ? <span className="calendar-count--review">{t("calendar.dueCount", { count: due })}</span> : null}
                 {done + due + dayContests.length === 0 ? <span className="calendar-day__empty">—</span> : null}</span>
               {dayContests.length ? <span className="calendar-day__contests">
@@ -198,10 +216,10 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
             </button>;
           })}
         </div>
-        <p className="calendar-legend"><span className="calendar-count--completed">{t("calendar.completed")}</span><span className="calendar-count--review">{t("calendar.toReview")}</span><span className="calendar-count--contest">{t("calendar.contests")}</span><small>{t("calendar.barExplanation")}</small></p>
+        <p className="calendar-legend"><span className="calendar-count--completed">{t("calendar.completed")}</span><span className="calendar-count--followup">{t("calendar.followups")}</span><span className="calendar-count--review">{t("calendar.toReview")}</span><span className="calendar-count--contest">{t("calendar.contests")}</span><small>{t("calendar.barExplanation")}</small></p>
       </div>
-      <section aria-label={t("calendar.dayDetails")} className="calendar-detail" ref={detailRef}>
-        <h3><time dateTime={selected}>{dateLabel(selected)}</time>{selected === today ? <span>{t("calendar.today")}</span> : null}</h3>
+      <section aria-label={t("calendar.dayDetails")} className="calendar-detail" id="calendar-day-details" ref={detailRef}>
+        <h3 ref={detailHeading} tabIndex={-1}><time dateTime={selected}>{dateLabel(selected)}</time>{selected === today ? <span>{t("calendar.today")}</span> : null}</h3>
         {!editor ? <button className="secondary-action" disabled={loading || failed || selected > today} type="button"
           onClick={event => openEditor(selected, event.currentTarget)}>{t("calendar.editCompletion")}</button> : <CalendarCompletionEditor
           key={editor.date + ":" + (editor.problemId ?? "")} initialDate={editor.date} initialProblemId={editor.problemId} today={today}
@@ -216,8 +234,14 @@ export function LearningCalendar({ navigate }: { navigate: (path: string) => voi
             }}><strong>{record.contestTitle}</strong><span>{t("calendar.viewContest")} →</span></a> : <strong>{record.contestTitle} · {t("calendar.deletedContest")}</strong>}
             <p><span className="calendar-count--contest">{participationKindLabel(record.kind)}</span> · <time dateTime={`${record.localDate}T${record.localTime}`}>{record.localTime}</time> · {participationScore(record)}</p>
           </li>)}</ul> : <p className="calendar-empty">{t("calendar.noContests")}</p>}
-          <h4>{t("calendar.completed")} <span>{completed.length}</span></h4>
-          {completed.length ? <ul>{completed.map((activities, index) => renderEntry(activities[0], index, activities))}</ul> : <p className="calendar-empty">{t("calendar.noCompleted")}</p>}
+          {followups.length > 0 ? <>
+            <h4>{t("calendar.followups")} <span>{followups.length}</span></h4>
+            <ul>{followups.map((activities, index) => renderEntry(activities[0], index, activities))}</ul>
+          </> : null}
+          {otherCompleted.length > 0 || completed.length === 0 ? <>
+            <h4>{t("calendar.otherCompleted")} <span>{otherCompleted.length}</span></h4>
+            {otherCompleted.length > 0 ? <ul>{otherCompleted.map((activities, index) => renderEntry(activities[0], index, activities))}</ul> : <p className="calendar-empty">{t("calendar.noCompleted")}</p>}
+          </> : null}
           <h4>{t("calendar.toReview")} <span>{reviews.length}</span></h4>
           {reviews.length ? <ul>{reviews.map((entry, index) => renderEntry(entry, index))}</ul> : <p className="calendar-empty">{t("calendar.noReviews")}</p>}
         </div>}

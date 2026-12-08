@@ -2,6 +2,7 @@
 
 mod identity;
 pub mod contest_participation;
+pub mod oj_practice;
 
 pub use identity::{
     ContestIdentity, ExternalContestKey, GenericIdentityError, PlatformKey, ProblemIdentity,

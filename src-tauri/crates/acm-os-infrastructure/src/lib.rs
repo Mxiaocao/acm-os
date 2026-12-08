@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod codeforces;
+pub mod oj_practice;
 mod file_binding;
 mod knowledge_index;
 mod markdown;

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseAppRoute } from "../src/app/routing.ts";
 
-test("maps the frozen normal application routes", () => {
-  assert.deepEqual(parseAppRoute("/"), { kind: "normal", page: "today" });
+test("opens the training overview at startup and maps normal application routes", () => {
+  assert.deepEqual(parseAppRoute("/"), { kind: "normal", page: "home" });
+  assert.deepEqual(parseAppRoute("/home"), { kind: "normal", page: "home" });
   assert.deepEqual(parseAppRoute("/today"), { kind: "normal", page: "today" });
+  assert.deepEqual(parseAppRoute("/training"), { kind: "notFound", pathname: "/training" });
   assert.deepEqual(parseAppRoute("/calendar"), { kind: "normal", page: "calendar" });
   assert.deepEqual(parseAppRoute("/calendar/"), { kind: "normal", page: "calendar" });
   assert.deepEqual(parseAppRoute("/contests/"), { kind: "normal", page: "contests" });

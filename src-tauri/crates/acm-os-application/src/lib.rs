@@ -4,6 +4,8 @@ pub mod codeforces;
 pub mod learning_calendar;
 pub mod contest_participation;
 pub mod single_problem;
+pub mod oj_practice;
+pub mod training_overview;
 
 use std::path::{Component, Path};
 

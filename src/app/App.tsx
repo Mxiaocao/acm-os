@@ -50,8 +50,8 @@ export function App() {
         if (active) {
           setShell(result);
           if (result.state === "normal" && window.location.pathname === "/") {
-            window.history.replaceState(null, "", "/today");
-            setPathname("/today");
+            window.history.replaceState(null, "", "/home");
+            setPathname("/home");
           }
         }
       })
@@ -122,7 +122,7 @@ export function App() {
         foundation={foundation}
         onConfigured={(workspace) => {
           enterNormalShell(workspace, setShell);
-          navigate("/today", { replace: true });
+          navigate("/home", { replace: true });
         }}
       />
     );
@@ -177,6 +177,7 @@ function routePageLabel(route: ReturnType<typeof parseAppRoute>): string {
 
 function normalPageLabel(page: NormalPage): string {
   const labels = {
+    home: t("nav.home"),
     today: t("nav.today"),
     calendar: t("nav.calendar"),
     contests: t("nav.contests"),

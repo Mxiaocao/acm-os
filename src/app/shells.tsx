@@ -4,7 +4,7 @@ import { PersonalNotePanel } from "./PersonalNotePanel";
 import { NotePromptPanel } from "./NotePromptPanel";
 import { SingleProblemImport } from "./SingleProblemImport";
 import { getIndependentProblems, type IndependentProblemDto } from "../ipc/single-problem";
-import { Books, CalendarDots, Flower, Gear, House, Notebook, Graph, Trophy } from "@phosphor-icons/react";
+import { Books, CalendarDots, ChartBar, Flower, Gear, House, Notebook, Graph, Trophy } from "@phosphor-icons/react";
 import { TodayOverview } from "./TodayOverview";
 import sakuraStudy from "../assets/sakura-study.png";
 import { LearningCalendar } from "./LearningCalendar";
@@ -13,6 +13,9 @@ import { ProblemActions } from "./ProblemActions";
 import { ExternalSourceLink } from "./ExternalSourceLink";
 import { displayPath } from "./display-path";
 import { VaultManagerPanel } from "./VaultManagerPanel";
+import { OjAccountsSettings } from "./OjPracticePanels";
+import { TrainingOverview } from "./TrainingOverview";
+import { KnowledgeIndexList } from "./KnowledgeIndexList";
 import {
   type FormEvent,
   type MouseEvent,
@@ -423,6 +426,7 @@ export function NormalAppShell({
         <Brand />
       <a className="skip-link" href="#main-content">{t("shell.skipContent")}</a>
         <nav aria-label={t("shell.primaryNav")}>
+          <ShellLink active={route.kind === "normal" && route.page === "home"} href="/home" navigate={navigate}><ChartBar size={19} weight="regular" aria-hidden="true" />{t("nav.home")}</ShellLink>
           <ShellLink active={route.kind === "normal" && route.page === "today"} href="/today" navigate={navigate}><House size={19} weight="regular" aria-hidden="true" />{t("nav.today")}</ShellLink>
           <ShellLink active={route.kind === "normal" && route.page === "calendar"} href="/calendar" navigate={navigate}><CalendarDots size={19} weight="regular" aria-hidden="true" />{t("nav.calendar")}</ShellLink>
           <ShellLink active={route.kind === "normal" && route.page === "contests"} href="/contests" navigate={navigate}><Books size={19} weight="regular" aria-hidden="true" />{t("nav.contests")}</ShellLink>
@@ -778,6 +782,7 @@ export function ReviewFocusShell({ attemptId, navigate }: { attemptId: string; n
 
 function NormalPageContent({ page, workspace, navigate }: { page: NormalPage; workspace: ConfiguredWorkspace; navigate: Navigate }) {
   const headingRef = useRouteFocus<HTMLHeadingElement>();
+  if (page === "home") return <TrainingOverview headingRef={headingRef} navigate={navigate} />;
   if (page === "today") {
     return <TodayPage navigate={navigate} />;
   }
@@ -793,6 +798,7 @@ function NormalPageContent({ page, workspace, navigate }: { page: NormalPage; wo
         <div className="settings-page">
         <PageHeader eyebrow="偏好与管理" headingRef={headingRef} title={t("nav.settings")} />
         <VaultManagerPanel />
+        <OjAccountsSettings />
         <details className="settings-disclosure">
           <summary id="workspace-settings">笔记目录<span>查看当前工作区的文件位置</span></summary>
           <dl className="detail-list detail-list--paths">
@@ -809,7 +815,7 @@ function NormalPageContent({ page, workspace, navigate }: { page: NormalPage; wo
   if (page === "contests") return <ContestLibraryPage navigate={navigate} />;
   if (page === "problems") return <ProblemIndex navigate={navigate} />;
   if (page === "reward") return <RewardPage />;
-  return <KnowledgePage navigate={navigate} />;
+  return <KnowledgePage navigate={navigate} workspace={workspace} />;
 }
 
 type RewardActivationView = "loading" | "inactive" | "active" | "error";
@@ -1243,15 +1249,21 @@ function knowledgeLevelLabel(level: KnowledgeUnderstandingLevel): string {
   return knowledgeLevels.find(([value]) => value === level)?.[1] ?? level;
 }
 
-function KnowledgePage({ navigate }: { navigate: Navigate }) {
+function KnowledgePage({ navigate, workspace }: { navigate: Navigate; workspace: ConfiguredWorkspace }) {
   const headingRef = useRouteFocus<HTMLHeadingElement>();
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  const indexRequest = useRef(0);
+  const detailRequest = useRef(0);
   const [nodes, setNodes] = useState<KnowledgeNodeDto[]>([]);
   const [anomalies, setAnomalies] = useState<KnowledgeNodeDto[]>([]);
   const [identityConflicts, setIdentityConflicts] = useState<KnowledgeIdentityConflictDto[]>([]);
   const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<KnowledgeDetailDto | null>(null);
+  const [pendingNoteId, setPendingNoteId] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState(false);
   const [selectedLevel, setSelectedLevel] = useState<KnowledgeUnderstandingLevel>("notLearned");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1264,47 +1276,69 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
   const [openingGraph, setOpeningGraph] = useState(false);
   const [graphNotice, setGraphNotice] = useState<string | null>(null);
 
-  const refresh = useCallback(async (nextQuery = query) => {
+  const refresh = useCallback(async (nextQuery: string) => {
+    const request = ++indexRequest.current;
     setLoading(true);
     setError(null);
     try {
       const index = await loadKnowledgeIndex(nextQuery);
+      if (indexRequest.current !== request) return;
+      setAppliedQuery(nextQuery);
       setNodes(index.nodes);
       setAnomalies(index.locationAnomalies);
       setIdentityConflicts(index.identityConflicts ?? []);
     } catch {
-      setError(t("knowledge.index"));
+      if (indexRequest.current === request) setError("无法读取知识库索引，请重试。");
     } finally {
-      setLoading(false);
+      if (indexRequest.current === request) setLoading(false);
     }
-  }, [query]);
+  }, []);
 
-  useEffect(() => { void refresh(""); }, []);
+  useEffect(() => { void refresh(""); }, [refresh]);
+
+  const openNoteId = detail?.node.knowledgeNodeId;
+  useEffect(() => {
+    if (!openNoteId) return;
+    detailHeadingRef.current?.focus({ preventScroll: true });
+    detailHeadingRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [openNoteId]);
 
   const openDetail = async (node: KnowledgeNodeDto) => {
-    setError(null);
+    const request = ++detailRequest.current;
+    setDetail(null);
+    setDetailError(false);
+    setPendingNoteId(node.knowledgeNodeId);
     setMessage(null);
+    setReevaluation(null);
     try {
       const next = await loadKnowledgeDetail(node.knowledgeNodeId);
+      if (detailRequest.current !== request) return;
       setDetail(next);
+      setPendingNoteId(null);
       setSelectedLevel(next.understanding?.current ?? "notLearned");
-      try { setReevaluation(await loadKnowledgeReevaluationSuggestion(node.knowledgeNodeId)); }
-      catch { setReevaluation(null); }
     } catch {
-      setError(t("knowledge.empty"));
+      if (detailRequest.current === request) {
+        setPendingNoteId(null);
+        setDetailError(true);
+      }
+      return;
     }
+    const suggestion = await loadKnowledgeReevaluationSuggestion(node.knowledgeNodeId).catch(() => null);
+    if (detailRequest.current === request) setReevaluation(suggestion);
   };
 
   const confirmUnderstanding = async () => {
     if (!detail) return;
+    const request = detailRequest.current;
     setSaving(true);
     setMessage(null);
     try {
       const understanding = await confirmKnowledgeUnderstanding(detail.node.knowledgeNodeId, selectedLevel);
+      if (detailRequest.current !== request) return;
       setDetail({ ...detail, understanding });
       setMessage(t("knowledge.confirmStatus"));
     } catch {
-      setMessage(t("errors.unknown"));
+      if (detailRequest.current === request) setMessage(t("errors.unknown"));
     } finally {
       setSaving(false);
     }
@@ -1330,7 +1364,7 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
         delete next[knowledgeNodeId];
         return next;
       });
-      await refresh(query);
+      await refresh(appliedQuery);
     } catch {
       setError("知识文件位置无法重新绑定，现有绑定没有改变。");
     } finally {
@@ -1349,7 +1383,7 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
         delete next[knowledgeNodeId];
         return next;
       });
-      await refresh(query);
+      await refresh(appliedQuery);
     } catch {
       setError("无法确认删除，知识身份和历史已保留。");
     } finally {
@@ -1366,7 +1400,7 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
         conflict.candidateVaultRelativePath,
         restoreOldIdentity,
       );
-      await refresh(query);
+      await refresh(appliedQuery);
     } catch {
       setError("确认前知识身份冲突已发生变化，没有重新分配任何内容。");
     } finally {
@@ -1390,23 +1424,64 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
 
   return (
     <>
-      <PageHeader eyebrow="Markdown 权威来源" headingRef={headingRef} title="知识库" />
+      <PageHeader eyebrow="Obsidian 笔记" headingRef={headingRef} title="知识库" />
       <section aria-labelledby="knowledge-index-title" className="content-panel knowledge-index">
         <div className="knowledge-toolbar">
-          <button className="secondary-action" disabled={openingGraph} onClick={() => void openGraph()} type="button">{openingGraph ? t("knowledge.openingGraph") : t("knowledge.openGraph")}</button>
-          <div><h2 id="knowledge-index-title">知识库索引</h2><p>这里只显示知识库目录中当前找到的 Markdown 文件。</p></div>
-          <button className="secondary-action" disabled={loading} onClick={() => void refresh(query)} type="button">{loading ? "正在重新索引…" : "重新索引"}</button>
+          <h2 id="knowledge-index-title">知识库索引</h2>
+          <div className="knowledge-toolbar-actions">
+            <button className="secondary-action" disabled={loading} onClick={() => void refresh(appliedQuery)} type="button">{loading ? "正在读取…" : "重新索引"}</button>
+            <button className="secondary-action" disabled={openingGraph} onClick={() => void openGraph()} type="button">{openingGraph ? t("knowledge.openingGraph") : t("knowledge.openGraph")}</button>
+          </div>
         </div>
-        <form className="knowledge-search" onSubmit={(event) => { event.preventDefault(); void refresh(query); }}>
-          <label htmlFor="knowledge-search">搜索名称或路径</label>
-          <div><input id="knowledge-search" onChange={(event) => setQuery(event.currentTarget.value)} value={query} /><button type="submit">搜索</button></div>
-        </form>
         {error ? <p aria-live="polite" className="error-copy">{error}</p> : null}
         {graphNotice ? <p aria-live="polite" className="safe-note">{graphNotice}</p> : null}
-        {!loading && !error && nodes.length === 0 ? <p className="safe-note">没有找到匹配的 Markdown 文件。</p> : null}
-        <ul className="knowledge-node-list">
-          {nodes.map((node) => <li key={node.knowledgeNodeId}><button className="list-link" onClick={() => void openDetail(node)} type="button"><strong>{node.displayName}</strong><span>{node.vaultRelativePath}</span></button></li>)}
-        </ul>
+        <div className="knowledge-library">
+          <div className="knowledge-library-index">
+            <form className="knowledge-search" onSubmit={(event) => { event.preventDefault(); void refresh(query.trim()); }}>
+              <label className="sr-only" htmlFor="knowledge-search">搜索笔记名称或路径</label>
+              <div>
+                <input id="knowledge-search" onInput={(event) => setQuery(event.currentTarget.value)} placeholder="搜索笔记名称或路径" type="search" value={query} />
+                <button className="secondary-action" disabled={loading} type="submit">搜索</button>
+                {appliedQuery ? <button className="secondary-action" disabled={loading} onClick={() => { setQuery(""); void refresh(""); }} type="button">清空</button> : null}
+              </div>
+            </form>
+            {nodes.length > 0 ? (
+              <KnowledgeIndexList key={appliedQuery} knowledgePath={workspace.knowledgeRootPath} nodes={nodes} onOpen={(node) => void openDetail(node)} selectedId={pendingNoteId ?? openNoteId ?? null} vaultPath={workspace.activeVaultPath} />
+            ) : null}
+            {!loading && !error && nodes.length === 0 ? <p className="safe-note">{appliedQuery ? "没有找到匹配的笔记。" : "知识库里还没有 Markdown 笔记。"}</p> : null}
+          </div>
+          {detail ? (
+            <section aria-labelledby="knowledge-detail-title" className="knowledge-detail">
+              <div className="knowledge-toolbar">
+                <div>
+                  <h2 id="knowledge-detail-title" ref={detailHeadingRef} tabIndex={-1}>{detail.node.displayName}</h2>
+                  <p className="knowledge-note-path">{detail.node.vaultRelativePath}</p>
+                </div>
+                <button className="secondary-action" onClick={() => void openKnowledgeInObsidian(detail.node.knowledgeNodeId).catch(() => setMessage("Obsidian 无法打开此文件。"))} type="button">在 Obsidian 中打开</button>
+              </div>
+              <div className="knowledge-understanding">
+                <label>当前理解程度<select aria-label="当前理解程度" onChange={(event) => setSelectedLevel(event.currentTarget.value as KnowledgeUnderstandingLevel)} value={selectedLevel}>{knowledgeLevels.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <button className="secondary-action" disabled={saving} onClick={() => void confirmUnderstanding()} type="button">{saving ? "正在保存…" : "确认状态"}</button>
+                {detail.understanding ? <p>历史最高：<strong>{knowledgeLevelLabel(detail.understanding.historicalHighest)}</strong> · 首次达到 {detail.understanding.firstReachedHighestOn}</p> : <p>尚未有用户确认的状态。</p>}
+                {reevaluation?.shouldSuggest ? <p aria-live="polite" className="safe-note">建议重新评估此知识状态：{reevaluation.qualifyingProblemCount} 道相关题目获得了新的“真会”复习证据。当前状态没有改变。</p> : null}
+                {message ? <p aria-live="polite" className="safe-note">{message}</p> : null}
+              </div>
+              <KnowledgeNeighborList heading="指向的知识" nodes={detail.outgoing} onOpen={openDetail} />
+              <KnowledgeNeighborList heading="引用此知识" nodes={detail.incoming} onOpen={openDetail} />
+              {detail.relatedProblems.length > 0 ? (
+                <div>
+                  <h3>相关题目</h3>
+                  <ul>{detail.relatedProblems.map((problem) => <li key={problem.problemId}><button className="list-link" onClick={() => navigate(`/problems/id/${problem.problemId}`)} type="button"><strong>{displayProblemTitle("", problem.title)}</strong></button></li>)}</ul>
+                </div>
+              ) : null}
+              {detail.outgoing.length + detail.incoming.length + detail.relatedProblems.length === 0 ? <p className="knowledge-note-path">暂无关联笔记或题目。</p> : null}
+            </section>
+          ) : (
+            <div className="knowledge-detail-placeholder">
+              <p aria-live="polite" className={detailError ? "error-copy" : undefined}>{detailError ? "无法读取笔记详情，请重新打开。" : pendingNoteId ? "正在读取笔记…" : "选择一篇笔记查看详情。"}</p>
+            </div>
+          )}
+        </div>
         {anomalies.length > 0 ? (
           <div className="recovery-actions">
             <p className="error-copy">有 {anomalies.length} 个已绑定的知识节点位置异常，需要恢复。</p>
@@ -1456,27 +1531,13 @@ function KnowledgePage({ navigate }: { navigate: Navigate }) {
           </div>
         ) : null}
       </section>
-      {detail ? (
-        <section aria-labelledby="knowledge-detail-title" className="content-panel knowledge-detail">
-          <div className="knowledge-toolbar"><div><p className="eyebrow">最新 Markdown 详情</p><h2 id="knowledge-detail-title">{detail.node.displayName}</h2><p><code>{detail.node.vaultRelativePath}</code></p></div><button className="secondary-action" onClick={() => void openKnowledgeInObsidian(detail.node.knowledgeNodeId).catch(() => setMessage("Obsidian 无法打开此文件。"))} type="button">在 Obsidian 中打开</button></div>
-          <div className="knowledge-understanding">
-            <label>当前理解程度<select aria-label="当前理解程度" onChange={(event) => setSelectedLevel(event.currentTarget.value as KnowledgeUnderstandingLevel)} value={selectedLevel}>{knowledgeLevels.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-            <button disabled={saving} onClick={() => void confirmUnderstanding()} type="button">{saving ? "正在保存…" : "确认状态"}</button>
-            {detail.understanding ? <p>历史最高：<strong>{knowledgeLevelLabel(detail.understanding.historicalHighest)}</strong> · 首次达到 {detail.understanding.firstReachedHighestOn}</p> : <p>尚未有用户确认的状态。</p>}
-            {reevaluation?.shouldSuggest ? <p aria-live="polite" className="safe-note">建议重新评估此知识状态：{reevaluation.qualifyingProblemCount} 道相关题目获得了新的“真会”复习证据。当前状态没有改变。</p> : null}
-            {message ? <p aria-live="polite" className="safe-note">{message}</p> : null}
-          </div>
-          <KnowledgeNeighborList heading="指向的知识" nodes={detail.outgoing} onOpen={openDetail} />
-          <KnowledgeNeighborList heading="引用此知识" nodes={detail.incoming} onOpen={openDetail} />
-<div><h3>相关题目</h3>{detail.relatedProblems.length === 0 ? <p>暂无。</p> : <ul>{detail.relatedProblems.map((problem) => <li key={problem.problemId}><button className="list-link" onClick={() => navigate(`/problems/id/${problem.problemId}`)} type="button"><strong>{displayProblemTitle("", problem.title)}</strong></button></li>)}</ul>}</div>
-        </section>
-      ) : null}
     </>
   );
 }
 
 function KnowledgeNeighborList({ heading, nodes, onOpen }: { heading: string; nodes: KnowledgeNodeDto[]; onOpen: (node: KnowledgeNodeDto) => Promise<void> }) {
-  return <div><h3>{heading}</h3>{nodes.length === 0 ? <p>暂无。</p> : <ul>{nodes.map((node) => <li key={node.knowledgeNodeId}><button className="list-link" onClick={() => void onOpen(node)} type="button"><strong>{node.displayName}</strong><span>{node.vaultRelativePath}</span></button></li>)}</ul>}</div>;
+  if (nodes.length === 0) return null;
+  return <div><h3>{heading}</h3><ul>{nodes.map((node) => <li key={node.knowledgeNodeId}><button className="list-link" onClick={() => void onOpen(node)} type="button"><strong>{node.displayName}</strong><span>{node.vaultRelativePath}</span></button></li>)}</ul></div>;
 }
 
 const weekBudgetFields: Array<[keyof WeeklyAcmBudgetDto, string]> = [

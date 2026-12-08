@@ -12,7 +12,7 @@ const vite = await createServer({
   configFile: false,
   optimizeDeps: { noDiscovery: true, include: [] },
   root: process.cwd(),
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, hmr: false, watch: null },
 });
 
 const vaultFixture = { id: "test-vault", name: "Test Vault", rootPath: "C:/Vault", databasePath: "C:/Vault/.acm-os/system-facts.sqlite3", createdAtUtc: "2026-09-15T00:00:00Z", isCurrent: true };
