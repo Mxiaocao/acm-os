@@ -1,6 +1,6 @@
 # ACM-OS
 
-[下载 v0.1.7](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.7) · [发布说明](docs/RELEASE_NOTES_v0.1.7.md)
+[下载 v0.1.8](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.8) · [发布说明](docs/RELEASE_NOTES_v0.1.8.md)
 
 开发接续入口：[项目记忆](MEMORY.md) · [开发记录](docs/DEVELOPMENT_LOG.md)。
 

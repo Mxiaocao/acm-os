@@ -143,36 +143,42 @@ fn normalize_latex_delimiters(markdown: &str) -> Cow<'_, str> {
             _ => continue,
         }
 
-        // CommonMark excludes the escape backslash from the text event's range.
-        let punctuation = bytes[range.start];
-        let Some(backslash) = range.start.checked_sub(1) else { continue };
-        if !matches!(punctuation, b'(' | b'[' | b')' | b']') || bytes[backslash] != b'\\' {
-            continue;
-        }
-        let slashes = bytes[..range.start].iter().rev().take_while(|&&byte| byte == b'\\').count();
-        if slashes % 2 == 0 {
-            continue;
-        }
+        // Inspect source offsets because CommonMark can split escape sequences across text events.
+        for (offset, &punctuation) in bytes[range.clone()].iter().enumerate() {
+            if !matches!(punctuation, b'(' | b'[' | b')' | b']') {
+                continue;
+            }
+            let index = range.start + offset;
+            let slashes = bytes[..index].iter().rev().take_while(|&&byte| byte == b'\\').count();
+            if !matches!(slashes, 1 | 2) {
+                continue;
+            }
+            let delimiter_start = index - slashes;
 
-        match punctuation {
-            b'(' => opening = Some((backslash, b')')),
-            b'[' => opening = Some((backslash, b']')),
-            _ => {
-                let Some((start, expected)) = opening else { continue };
-                if punctuation != expected {
-                    continue;
+            match punctuation {
+                b'(' => opening = Some((delimiter_start, slashes, b')')),
+                b'[' => opening = Some((delimiter_start, slashes, b']')),
+                _ => {
+                    let Some((start, opening_slashes, expected)) = opening else { continue };
+                    if punctuation != expected || slashes != opening_slashes {
+                        continue;
+                    }
+                    opening = None;
+                    let formula = markdown[start + slashes + 1..delimiter_start].trim();
+                    if formula.is_empty() || (punctuation == b')' && formula.contains('\n')) {
+                        continue;
+                    }
+                    let delimiter = if punctuation == b']' { "$$" } else { "$" };
+                    normalized.push_str(&markdown[cursor..start]);
+                    normalized.push_str(delimiter);
+                    if slashes == 2 {
+                        append_doubled_latex_formula(&mut normalized, formula);
+                    } else {
+                        normalized.push_str(formula);
+                    }
+                    normalized.push_str(delimiter);
+                    cursor = index + 1;
                 }
-                opening = None;
-                let formula = markdown[start + 2..backslash].trim();
-                if formula.is_empty() || (punctuation == b')' && formula.contains('\n')) {
-                    continue;
-                }
-                let delimiter = if punctuation == b']' { "$$" } else { "$" };
-                normalized.push_str(&markdown[cursor..start]);
-                normalized.push_str(delimiter);
-                normalized.push_str(formula);
-                normalized.push_str(delimiter);
-                cursor = range.start + 1;
             }
         }
     }
@@ -182,6 +188,25 @@ fn normalize_latex_delimiters(markdown: &str) -> Cow<'_, str> {
     }
     normalized.push_str(&markdown[cursor..]);
     Cow::Owned(normalized)
+}
+
+fn append_doubled_latex_formula(output: &mut String, mut formula: &str) {
+    while let Some(index) = formula.find(r"\\") {
+        output.push_str(&formula[..index]);
+        let after_pair = &formula[index + 2..];
+        if let Some(after_row_break) = after_pair.strip_prefix(r"\\") {
+            output.push_str(r"\\");
+            formula = after_row_break;
+            continue;
+        }
+        let escaped_command = after_pair.as_bytes().first().is_some_and(|&byte| {
+            byte.is_ascii_alphabetic() || matches!(byte, b'{' | b'}' | b'%' | b'#' | b'&' | b'_' | b'$')
+        });
+        // Some pasted formulas escape commands but already use regular TeX row breaks.
+        output.push_str(if escaped_command { r"\" } else { r"\\" });
+        formula = after_pair;
+    }
+    output.push_str(formula);
 }
 
 fn normalize_manual_math(markdown: &str) -> Cow<'_, str> {
@@ -443,7 +468,7 @@ S &= a_1 + a_2 \\
 \end{aligned}
 \]
 
-`\(literal\)` 和 \\[escaped\\]。
+`\(literal\)` 和 \\\\[escaped\\\\]。
 
 ```text
 \[sample\]
@@ -457,11 +482,32 @@ S &= a_1 + a_2 \\
         assert!(html.contains(r#"<span class="math math-inline">f(x)</span>"#));
         assert!(html.contains(r#"<span class="math math-inline">x^2</span>"#));
         assert!(html.contains("class=\"math math-display\">\\begin{aligned}\nS &amp;= a_1 + a_2 \\\\\n  &amp;= 3\n\\end{aligned}</span>"));
-        assert!(html.contains(r"<code>\(literal\)</code> 和 \[escaped\]。"));
+        assert!(html.contains(r"<code>\(literal\)</code> 和 \\[escaped\\]。"));
         assert!(html.contains("<pre><code class=\"language-text\">\\[sample\\]\n"));
         assert!(html.contains("<pre><code>\\(indented\\)\n"));
         assert!(html.contains(r#"不完整 (draft，已完成 <span class="math math-inline">b</span>。"#));
         assert_eq!(html.matches("math-display").count(), 1);
+    }
+
+    #[test]
+    fn manual_statement_renders_doubled_latex_escapes_from_copied_markdown() {
+        let html = render_manual_statement(r"取 \\(4\\)，得到
+
+\\[ \\{5,0,3,0,3\\} \\]
+
+\\[
+\\begin{aligned}
+x &= \\frac{1}{2} \\
+y &= 3 \\\\
+z &= 4
+\\end{aligned}
+\\]
+
+`\\(literal\\)`");
+        assert!(html.contains(r#"<span class="math math-inline">4</span>"#));
+        assert!(html.contains(r#"<span class="math math-display">\{5,0,3,0,3\}</span>"#));
+        assert!(html.contains("\\begin{aligned}\nx &amp;= \\frac{1}{2} \\\\\ny &amp;= 3 \\\\\nz &amp;= 4\n\\end{aligned}</span>"));
+        assert!(html.contains(r"<code>\\(literal\\)</code>"));
     }
 
     #[test]
