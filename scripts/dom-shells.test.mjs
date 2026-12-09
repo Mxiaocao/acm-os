@@ -1262,9 +1262,9 @@ test("Contest archive exposes explicit placement taxonomy for single and grouped
     await settle();
     const books = [...view.document.querySelectorAll("button.contest-book")];
     assert.equal(books.length, 2);
-    assert.deepEqual([...books[0].querySelectorAll(".contest-book__placement")].map((node) => node.textContent.trim()), ["NiuKe \u00b7 Summer \u00b7 2026", "\u9700\u8981\u8865\u9f50"]);
+    assert.deepEqual([...books[0].querySelectorAll(".contest-book__placement")].map((node) => node.textContent.trim()), ["NiuKe \u00b7 Summer \u00b7 2026", "XCPC \u00b7 2025"]);
     assert.equal(books[0].querySelector('[data-taxonomy-field="year"]')?.textContent, "2026");
-    assert.equal(books[1].querySelector(".contest-book__placement")?.textContent.trim(), "\u9700\u8981\u8865\u9f50");
+    assert.equal(books[1].querySelector(".contest-book__placement")?.textContent.trim(), "HangDian");
     assert.equal(books[1].querySelector('[data-taxonomy-field="series"]'), null);
     assert.equal(books[1].querySelector('[data-taxonomy-field="year"]'), null);
     const artwork = books[0].querySelector(".contest-book__shell");
@@ -1363,7 +1363,7 @@ test("Contest Library shares years across categories, reuses existing years and 
     assert.equal(view.document.querySelectorAll("button.contest-book").length, 0);
     await select("全部比赛");
     assert.ok(yearButton(2027));
-    assert.equal(view.document.querySelectorAll("button.contest-book").length, 1);
+    assert.equal(view.document.querySelectorAll("button.contest-book").length, 0);
     await select("2027");
     assert.equal(view.document.querySelectorAll("button.contest-book").length, 0);
     await select("2026");
@@ -1486,6 +1486,108 @@ test("Contest Library mutation refresh uses the latest selected scope", { concur
 
 
 
+
+test("Contest detail saves 周赛 without a series or a second year", { concurrency: false }, async () => {
+  const detail = { contestId: 1979, title: "Team Weekly Contest", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-12-05", archiveYear: 2026, importStatus: "complete", factsStatus: "pending", problems: [], corrections: [], aiAnalysis: null, archived: false };
+  const saves = [];
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
+    if (command === "contest_detail") return detail;
+    if (command === "contest_library_list_contest_placements") return [];
+    if (command === "contest_library_list_families") return [{ familyId: 5, displayName: "周赛" }];
+    if (command === "contest_library_list_series") return [];
+    if (command === "contest_library_create_placement") {
+      saves.push(args);
+      return { placementId: 7, familyId: 5, familyName: "周赛", seriesId: null, seriesName: null, yearId: null, year: null, ordinal: null };
+    }
+    throw new Error(`unexpected command ${command}`);
+  }, "/contests/1979");
+  try {
+    const button = (text) => [...view.document.querySelectorAll("button")].find((item) => item.textContent === text);
+    await act(async () => button("设置分类").click()); await settle();
+    const form = view.document.querySelector('form[aria-label="设置比赛分类"]');
+    const select = form.querySelector("select");
+    const series = form.querySelectorAll("select")[1];
+    assert.equal(series.selectedOptions[0].textContent, "请先选择分类");
+    await act(async () => {
+      select.value = "5";
+      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    }); await settle();
+    assert.equal(series.selectedOptions[0].textContent, "暂无系列");
+    assert.equal(series.required, false);
+    assert.equal(form.querySelectorAll("input").length, 0);
+    await act(async () => button("保存分类").click()); await settle();
+    assert.deepEqual(saves, [{ input: { contestId: 1979, familyId: 5, seriesId: null, yearId: null, ordinal: null }, vaultContext: managerFixture.context }]);
+    assert.equal(view.document.querySelector(".contest-classification .placement-list strong").textContent, "周赛");
+    assert.match(view.document.querySelector(".contest-archive-year").textContent, /2026/);
+    assert.ok(button("修改分类"));
+  } finally { await view.cleanup(); }
+});
+
+test("Contest detail assigns existing and newly created series in their own categories", { concurrency: false }, async () => {
+  const detail = { contestId: 1979, title: "Team Weekly Contest", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-12-05", archiveYear: 2026, importStatus: "complete", factsStatus: "pending", problems: [], corrections: [], aiAnalysis: null, archived: false };
+  const categories = [{ familyId: 4, displayName: "杭电" }, { familyId: 5, displayName: "周赛" }];
+  const series = [{ seriesId: 11, familyId: 4, displayName: "多校" }];
+  const calls = [];
+  const view = await renderApp((command, args) => {
+    if (command === "foundation_status") return { status: "ready", core: "acm-os" };
+    if (command === "app_shell_status") return { state: "normal", recoveryReason: null, supportedSchemaVersion: null, foundSchemaVersion: null, workspace: configuredWorkspace };
+    if (command === "contest_detail") return detail;
+    if (command === "contest_library_list_contest_placements") return [];
+    if (command === "contest_library_list_families") return categories;
+    if (command === "contest_library_list_series") return series.filter((item) => item.familyId === args.input.familyId);
+    calls.push({ command, ...args });
+    if (command === "contest_library_create_series") {
+      const created = { seriesId: 12, ...args.input };
+      series.push(created);
+      return created;
+    }
+    if (command === "contest_library_create_placement" || command === "contest_library_update_placement") {
+      const { familyId, seriesId, yearId, ordinal } = args.input;
+      return { placementId: 7, familyId, familyName: categories.find((item) => item.familyId === familyId).displayName, seriesId, seriesName: series.find((item) => item.seriesId === seriesId).displayName, yearId, year: null, ordinal };
+    }
+    throw new Error(`unexpected command ${command}`);
+  }, "/contests/1979");
+  try {
+    const button = (text) => [...view.document.querySelectorAll("button")].find((item) => item.textContent === text);
+    const click = async (text) => { await act(async () => button(text).click()); await settle(); };
+    const form = () => view.document.querySelector('form[aria-label="设置比赛分类"]');
+    const choose = async (index, value) => {
+      const select = form().querySelectorAll("select")[index];
+      await act(async () => {
+        select.value = value;
+        select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+      }); await settle();
+    };
+
+    await click("设置分类");
+    await choose(0, "4");
+    await choose(1, "11");
+    await click("保存分类");
+    assert.match(view.document.querySelector(".contest-classification .placement-list").textContent, /杭电.*系列 · 多校/);
+    await click("修改分类");
+    assert.equal(form().querySelectorAll("select")[1].value, "11");
+    await choose(0, "5");
+    assert.equal(form().querySelectorAll("select")[1].value, "");
+    assert.doesNotMatch(form().textContent, /多校/);
+    await click("新建系列");
+    const input = form().querySelector("input");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value").set.call(input, " 校队训练 ");
+      input.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+    });
+    await click("创建系列");
+    assert.equal(form().querySelectorAll("select")[1].value, "12");
+    await click("保存分类");
+    assert.match(view.document.querySelector(".contest-classification .placement-list").textContent, /周赛.*系列 · 校队训练/);
+    assert.deepEqual(calls, [
+      { command: "contest_library_create_placement", input: { contestId: 1979, familyId: 4, seriesId: 11, yearId: null, ordinal: null }, vaultContext: managerFixture.context },
+      { command: "contest_library_create_series", input: { familyId: 5, displayName: "校队训练" }, vaultContext: managerFixture.context },
+      { command: "contest_library_update_placement", input: { placementId: 7, familyId: 5, seriesId: 12, yearId: null, ordinal: null }, vaultContext: managerFixture.context },
+    ]);
+  } finally { await view.cleanup(); }
+});
 
 test("Contest year can be changed without a category or series", { concurrency: false }, async () => {
   let detail = { contestId: 1979, title: "周赛", sourceUrl: "https://codeforces.com/contest/1979", contestDate: "2026-08-10", archiveYear: null, importStatus: "complete", factsStatus: "completed", problems: [], corrections: [], aiAnalysis: null, archived: false };

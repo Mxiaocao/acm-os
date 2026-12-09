@@ -9184,9 +9184,10 @@ impl ContestLibraryPort for DatabaseRuntime {
                 Some(_) => {}
             }
         }
-        let year_id = input.year_id.ok_or(ContestLibraryError::YearNotFound)?;
-        if !contest_library_year_exists(pool, year_id).await? {
-            return Err(ContestLibraryError::YearNotFound);
+        if let Some(year_id) = input.year_id {
+            if !contest_library_year_exists(pool, year_id).await? {
+                return Err(ContestLibraryError::YearNotFound);
+            }
         }
         let contest_id = contest_library_contest_row_id(pool, &input.contest).await?;
         let duplicate: bool = sqlx::query_scalar(
@@ -9199,7 +9200,7 @@ impl ContestLibraryPort for DatabaseRuntime {
         .bind(contest_id)
         .bind(input.family_id)
         .bind(input.series_id)
-        .bind(year_id)
+        .bind(input.year_id)
         .bind(input.ordinal.map(i64::from))
         .fetch_one(pool)
         .await
@@ -9250,8 +9251,8 @@ impl ContestLibraryPort for DatabaseRuntime {
             }
         }
         let year_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contest_years WHERE id = ?1)")
-                .bind(year_id)
+            sqlx::query_scalar("SELECT ?1 IS NULL OR EXISTS(SELECT 1 FROM contest_years WHERE id = ?1)")
+                .bind(input.year_id)
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(|_| ContestLibraryError::PersistenceUnavailable)?;
@@ -9265,7 +9266,7 @@ impl ContestLibraryPort for DatabaseRuntime {
         .bind(contest_id)
         .bind(input.family_id)
         .bind(input.series_id)
-        .bind(year_id)
+        .bind(input.year_id)
         .bind(input.ordinal.map(i64::from))
         .execute(&mut *transaction)
         .await
@@ -9309,9 +9310,10 @@ impl ContestLibraryPort for DatabaseRuntime {
                 Some(_) => {}
             }
         }
-        let year_id = input.year_id.ok_or(ContestLibraryError::YearNotFound)?;
-        if !contest_library_year_exists(pool, year_id).await? {
-            return Err(ContestLibraryError::YearNotFound);
+        if let Some(year_id) = input.year_id {
+            if !contest_library_year_exists(pool, year_id).await? {
+                return Err(ContestLibraryError::YearNotFound);
+            }
         }
         let contest_id: i64 =
             sqlx::query_scalar("SELECT contest_id FROM contest_placements WHERE id = ?1")
@@ -9331,7 +9333,7 @@ impl ContestLibraryPort for DatabaseRuntime {
         .bind(contest_id)
         .bind(input.family_id)
         .bind(input.series_id)
-        .bind(year_id)
+        .bind(input.year_id)
         .bind(input.ordinal.map(i64::from))
         .fetch_one(pool)
         .await
@@ -9382,8 +9384,8 @@ impl ContestLibraryPort for DatabaseRuntime {
             }
         }
         let year_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contest_years WHERE id = ?1)")
-                .bind(year_id)
+            sqlx::query_scalar("SELECT ?1 IS NULL OR EXISTS(SELECT 1 FROM contest_years WHERE id = ?1)")
+                .bind(input.year_id)
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(|_| ContestLibraryError::PersistenceUnavailable)?;
@@ -9396,7 +9398,7 @@ impl ContestLibraryPort for DatabaseRuntime {
         )
         .bind(input.family_id)
         .bind(input.series_id)
-        .bind(year_id)
+        .bind(input.year_id)
         .bind(input.ordinal.map(i64::from))
         .bind(input.placement_id)
         .execute(&mut *transaction)
@@ -9505,7 +9507,12 @@ impl ContestLibraryPort for DatabaseRuntime {
             match year {
                 ContestLibraryYearFilter::Any => {}
                 ContestLibraryYearFilter::Exact(_) => {
-                    sql.push_str(" AND placement.year_id = ?");
+                    sql.push_str(
+                        " AND COALESCE(c.archive_year_id,
+                           (SELECT id FROM contest_years
+                            WHERE value = CAST(strftime('%Y', c.starts_at_utc) AS INTEGER)),
+                           placement.year_id) = ?",
+                    );
                 }
             }
             sql.push(')');
@@ -19192,7 +19199,7 @@ mod tests {
                     contest,
                     family_id: source.family_id,
                     series_id: Some(series.series_id),
-                    year_id: None,
+                    year_id: Some(999_999),
                     year: None,
                     ordinal: Some(2),
                 },
@@ -19234,6 +19241,43 @@ mod tests {
                 .expect("moved series"),
             target.family_id
         );
+    }
+
+    #[tokio::test]
+    async fn contest_classification_can_be_changed_without_a_series_or_placement_year() {
+        let directory = TempDir::new().unwrap();
+        let runtime = start_database(directory.path()).await;
+        let pool = runtime.pool().unwrap();
+        let draft = contest_draft();
+        runtime.persist_manifest(&draft).await.unwrap();
+        let weekly = runtime.list_families().await.unwrap().into_iter()
+            .find(|family| family.display_name == "周赛").unwrap();
+        let placement = acm_os_application::create_placement(&runtime, CreateContestPlacement {
+            contest: draft.contest.clone(), family_id: weekly.family_id, series_id: None,
+            year_id: None, year: None, ordinal: None,
+        }).await.unwrap();
+        assert_eq!(placement.family_name, "周赛");
+        assert_eq!((placement.series_id, placement.year_id), (None, None));
+        let archive_year = acm_os_application::create_year(&runtime, 2031).await.unwrap();
+        sqlx::query("UPDATE contests SET archive_year_id = ?1")
+            .bind(archive_year.year_id).execute(pool).await.unwrap();
+        let scope = ContestLibraryScope::Family {
+            family_id: weekly.family_id,
+            series: ContestLibrarySeriesFilter::Any,
+            year: ContestLibraryYearFilter::Exact(archive_year.year_id),
+        };
+        let list = runtime.list_library_contests(scope, ContestLibraryArchiveFilter::Active).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].contest, draft.contest);
+        assert_eq!(list[0].archive_year, Some(2031));
+        let target = acm_os_application::create_family(&runtime, "校内训练").await.unwrap();
+        let changed = acm_os_application::update_placement(&runtime, UpdateContestPlacement {
+            placement_id: placement.placement_id, family_id: target.family_id, series_id: None,
+            year_id: None, year: None, ordinal: None,
+        }).await.unwrap();
+        assert_eq!(changed.family_id, target.family_id);
+        assert!(runtime.list_library_contests(scope, ContestLibraryArchiveFilter::Active).await.unwrap().is_empty());
+        assert_eq!(runtime.contest_detail(&draft.contest).await.unwrap().archive_year, Some(2031));
     }
 
     #[tokio::test]

@@ -1806,17 +1806,12 @@ function contestBookCoverTitle(title: string) {
   };
 }
 
-function contestPlacementMetadata(placement: ContestLibraryPlacementDto) {
-  if (placement.seriesName === null || placement.year === null) {
-    return <span className="contest-book__placement" data-placement-id={placement.placementId} key={placement.placementId}>{t("contest.needsRepair")}</span>;
-  }
+function contestPlacementMetadata(placement: ContestLibraryPlacementDto, showYear: boolean) {
   return (
     <span className="contest-book__placement" data-placement-id={placement.placementId} key={placement.placementId}>
       <span data-taxonomy-field="category">{placement.familyName}</span>
-      <span aria-hidden="true">{" \u00b7 "}</span>
-      <span data-taxonomy-field="series">{placement.seriesName}</span>
-      <span aria-hidden="true">{" \u00b7 "}</span>
-      <span data-taxonomy-field="year">{placement.year}</span>
+      {placement.seriesName ? <><span aria-hidden="true">{" \u00b7 "}</span><span data-taxonomy-field="series">{placement.seriesName}</span></> : null}
+      {showYear && placement.year != null ? <><span aria-hidden="true">{" \u00b7 "}</span><span data-taxonomy-field="year">{placement.year}</span></> : null}
     </span>
   );
 }
@@ -1867,9 +1862,10 @@ function ContestBookPrototype({ item, navigate }: { item: ContestShelfItemDto; n
             <span className="contest-book__round-label">{t("contest.round")}</span>
             <span className="contest-book__round-number">{coverTitle.roundNumber}</span>
           </strong> : <strong className="contest-book__title contest-book__title--fallback">{title}</strong>}
-          <span className="contest-book__placements">{item.archiveYear != null
-            ? <span data-taxonomy-field="year">{item.archiveYear}</span>
-            : placements.length > 0 ? placements.map(contestPlacementMetadata) : "年份未填写"}</span>
+          <span className="contest-book__placements">
+            {placements.map((placement) => contestPlacementMetadata(placement, item.archiveYear == null))}
+            {item.archiveYear != null ? <span className="contest-book__placement" data-taxonomy-field="year">{item.archiveYear}</span> : null}
+          </span>
           {statusBadges.length > 0 ? <span aria-label="比赛状态" className="contest-book__statuses">{statusBadges}</span> : null}
           {coverTitle.subtitle ? <span className="contest-book__subtitle">{coverTitle.subtitle}</span> : null}
           <span className="contest-book__footer">
@@ -2311,10 +2307,10 @@ function ContestLibraryPage({ navigate }: { navigate: Navigate }) {
   }, [familyId, seriesFilter, yearFilter, archiveFilter, retryNonce]);
 
   const selectFamily = (next: number | null) => {
-    setFamilyId(next); setSeries([]); setYears([]); setSeriesFilter({ kind: "any" }); setYearFilter({ kind: "any" });
+    setFamilyId(next); setSeries([]); setYears([]); setSeriesFilter({ kind: "any" });
   };
   const selectSeries = (next: ContestLibrarySeriesFilterDto) => {
-    setSeriesFilter(next); setYears([]); setYearFilter({ kind: "any" });
+    setSeriesFilter(next); setYears([]);
   };
   const refreshFamilies = async (selected: number | null = familyId) => {
     const next = await listContestLibraryFamilies();
@@ -2847,7 +2843,7 @@ function ContestDetail({ contestId, navigate }: { contestId: number; navigate: N
     <PageHeader eyebrow="M7 · 比赛事实" headingRef={headingRef} title={detail.title} />
     <button className="secondary-action" type="button" onClick={() => setShowLibrarySelection(true)}>选择比赛题加入我的题库</button>
     {showLibrarySelection ? <ProblemLibrarySelection key={contestId} contestId={contestId} onClose={() => setShowLibrarySelection(false)} /> : null}
-    <ContestDetailsEditor detail={detail} onSaved={(next) => {
+    <ContestDetailsEditor classificationErrorMessage={contestLibraryErrorMessage} detail={detail} onSaved={(next) => {
       if (next.contestId === contestId) setDetail(next);
       else navigate(`/contests/${next.contestId}`, { replace: true });
     }} />

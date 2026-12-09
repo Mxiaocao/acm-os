@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { editContest, type ContestDetailDto } from "../ipc/contest";
+import { ContestClassification } from "./ContestClassification";
 import { ExternalSourceLink } from "./ExternalSourceLink";
 
 const contestUrl = (id: string | number) => `https://codeforces.com/contest/${id}`;
@@ -14,9 +15,10 @@ const editErrors: Record<string, string> = {
   contest_year_invalid: "请输入 1 至 9999 之间的年份。",
 };
 
-export function ContestDetailsEditor({ detail, onSaved }: {
+export function ContestDetailsEditor({ detail, onSaved, classificationErrorMessage }: {
   detail: ContestDetailDto;
   onSaved: (detail: ContestDetailDto) => void;
+  classificationErrorMessage: (error: unknown) => string;
 }) {
   const [mode, setMode] = useState<"info" | "year" | null>(null);
   const [draft, setDraft] = useState({ id: "", title: "", date: "", sourceUrl: "", year: "" });
@@ -123,6 +125,7 @@ export function ContestDetailsEditor({ detail, onSaved }: {
         </form>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
+      <ContestClassification contestId={detail.contestId} errorMessage={classificationErrorMessage} />
     </section>
   );
 }

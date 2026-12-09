@@ -1109,20 +1109,6 @@ fn validate_contest_library_year(value: Option<u32>) -> Result<Option<u32>, Cont
     }
 }
 
-fn validate_required_year(year_id: Option<i64>) -> Result<i64, ContestLibraryError> {
-    year_id
-        .map(validate_contest_library_id)
-        .transpose()?
-        .ok_or(ContestLibraryError::YearNotFound)
-}
-
-fn validate_required_series(series_id: Option<i64>) -> Result<i64, ContestLibraryError> {
-    series_id
-        .map(validate_contest_library_id)
-        .transpose()?
-        .ok_or(ContestLibraryError::SeriesNotFound)
-}
-
 pub async fn list_year_entities<P: ContestLibraryPort>(
     port: &P,
 ) -> Result<Vec<ContestYear>, ContestLibraryError> {
@@ -1282,8 +1268,8 @@ pub async fn create_placement<P: ContestLibraryPort>(
     mut input: CreateContestPlacement,
 ) -> Result<ContestPlacement, ContestLibraryError> {
     input.family_id = validate_contest_library_id(input.family_id)?;
-    input.series_id = Some(validate_required_series(input.series_id)?);
-    input.year_id = Some(validate_required_year(input.year_id)?);
+    input.series_id.map(validate_contest_library_id).transpose()?;
+    input.year_id.map(validate_contest_library_id).transpose()?;
     input.year = validate_contest_library_year(input.year)?;
     input.ordinal = validate_contest_library_ordinal(input.ordinal)?;
     port.create_placement(&input).await
@@ -1295,8 +1281,8 @@ pub async fn update_placement<P: ContestLibraryPort>(
 ) -> Result<ContestPlacement, ContestLibraryError> {
     input.placement_id = validate_contest_library_id(input.placement_id)?;
     input.family_id = validate_contest_library_id(input.family_id)?;
-    input.series_id = Some(validate_required_series(input.series_id)?);
-    input.year_id = Some(validate_required_year(input.year_id)?);
+    input.series_id.map(validate_contest_library_id).transpose()?;
+    input.year_id.map(validate_contest_library_id).transpose()?;
     input.year = validate_contest_library_year(input.year)?;
     input.ordinal = validate_contest_library_ordinal(input.ordinal)?;
     port.update_placement(&input).await
