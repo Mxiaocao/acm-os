@@ -4,6 +4,8 @@
 
 ## 1. 当前状态
 
+- 2026-12-09 已发布 [v0.1.8](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.8) 并原位升级本机，GitHub 确认为 latest。手动题面支持 Markdown，并识别单、双反斜杠形式的 LaTeX 分隔符。正式版已打开同一份已有题面验证显示，17 份题面原文及 16 份 Markdown 的校验值与升级前一致。备份位于 `D:/Software/app/ACMOS/backups/2026-12-09-before-v0.1.8`。
+
 - 2026-12-09 手动题面快照支持 ChatGPT 常用的 `\(...\)` 行内公式和 `\[...\]` 块公式。渲染使用保存的原文，行内代码与代码块中的符号原样显示。已打开 [题面公式桌面预览](output/statement-markdown-preview/ACM-OS-题面公式预览.exe) 并用示例题面验证。
 
 - 2026-12-09 手动单题和手动比赛的题面快照在题目详情、题库摘要和复习时按 Markdown 展示，包含标题、列表、表格、代码块和 LaTeX。读取既有快照中的原文即可渲染，无需迁移。已打开 [题面 Markdown 桌面预览](output/statement-markdown-preview/ACM-OS-题面Markdown预览.exe)，在独立示例 Vault 实测粘贴、导入与题面展示。本机正式发布仍见下方记录。
