@@ -20,6 +20,10 @@ function statementText(html?: string | null): string {
   template.innerHTML = html;
   const doc = template.content;
   doc.querySelectorAll(".header, script, style, .MathJax_Preview").forEach((node) => node.remove());
+  doc.querySelectorAll(".math-inline, .math-display").forEach((node) => {
+    const delimiter = node.classList.contains("math-display") ? "$$" : "$";
+    node.replaceWith(`${delimiter}${node.textContent ?? ""}${delimiter}`);
+  });
   doc.querySelectorAll("p, div, br, li, tr, h1, h2, h3, pre").forEach((node) => node.append(" "));
   return (doc.textContent ?? "").replace(/\s+/g, " ").trim();
 }

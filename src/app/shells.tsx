@@ -2716,7 +2716,7 @@ function ContestShelf({ navigate }: { navigate: Navigate }) {
         <button className="primary-action" disabled={importing} type="submit">{importing ? "导入中…" : "导入比赛"}</button>
         {importMessage ? <p aria-live="polite" className="system-caption">{importMessage}</p> : null}
       </form>
-      <details className="content-panel manual-import-panel"><summary>手动比赛导入</summary><form className="manual-import-form" onSubmit={submitManual}><p>请填写明确的 Codeforces 比赛 ID 和标准题号。系统不会使用模糊相似度合并题目。</p><label>比赛 ID<input inputMode="numeric" min="1" onInput={(event) => setManualContestId(event.currentTarget.value)} required type="number" value={manualContestId} /></label><label>比赛标题<input onInput={(event) => setManualTitle(event.currentTarget.value)} required value={manualTitle} /></label><label>比赛日期<input onInput={(event) => setManualDate(event.currentTarget.value)} required type="date" value={manualDate} /></label>{manualProblems.map((problem, position) => <fieldset className="manual-problem-card" key={position}><legend>题目 {position + 1}</legend><label>题号<input aria-label={`手动题目 ${position + 1} 题号`} onInput={(event) => updateManualProblem(position, { index: event.currentTarget.value })} required value={problem.index} /></label><label>英文标题<input aria-label={`手动题目 ${position + 1} 标题`} onInput={(event) => updateManualProblem(position, { title: event.currentTarget.value })} required value={problem.title} /></label><label>题目链接<input aria-label={`手动题目 ${position + 1} 链接`} onInput={(event) => updateManualProblem(position, { sourceUrl: event.currentTarget.value })} required type="url" value={problem.sourceUrl} /></label><label>题面正文<textarea aria-label={`手动题目 ${position + 1} 题面`} onInput={(event) => updateManualProblem(position, { statementText: event.currentTarget.value })} required rows={8} value={problem.statementText} /></label></fieldset>)}<div className="action-row"><button className="secondary-action" onClick={() => setManualProblems((current) => [...current, { index: "", title: "", sourceUrl: "", statementText: "" }])} type="button">添加题目</button><button className="primary-action" disabled={importing} type="submit">保存手动比赛</button></div></form></details>
+      <details className="content-panel manual-import-panel"><summary>手动比赛导入</summary><form className="manual-import-form" onSubmit={submitManual}><p>请填写明确的 Codeforces 比赛 ID 和标准题号。系统不会使用模糊相似度合并题目。</p><label>比赛 ID<input inputMode="numeric" min="1" onInput={(event) => setManualContestId(event.currentTarget.value)} required type="number" value={manualContestId} /></label><label>比赛标题<input onInput={(event) => setManualTitle(event.currentTarget.value)} required value={manualTitle} /></label><label>比赛日期<input onInput={(event) => setManualDate(event.currentTarget.value)} required type="date" value={manualDate} /></label>{manualProblems.map((problem, position) => <fieldset className="manual-problem-card" key={position}><legend>题目 {position + 1}</legend><label>题号<input aria-label={`手动题目 ${position + 1} 题号`} onInput={(event) => updateManualProblem(position, { index: event.currentTarget.value })} required value={problem.index} /></label><label>英文标题<input aria-label={`手动题目 ${position + 1} 标题`} onInput={(event) => updateManualProblem(position, { title: event.currentTarget.value })} required value={problem.title} /></label><label>题目链接<input aria-label={`手动题目 ${position + 1} 链接`} onInput={(event) => updateManualProblem(position, { sourceUrl: event.currentTarget.value })} required type="url" value={problem.sourceUrl} /></label><label>题面正文（支持 Markdown）<textarea aria-label={`手动题目 ${position + 1} 题面`} onInput={(event) => updateManualProblem(position, { statementText: event.currentTarget.value })} required rows={8} value={problem.statementText} /></label></fieldset>)}<div className="action-row"><button className="secondary-action" onClick={() => setManualProblems((current) => [...current, { index: "", title: "", sourceUrl: "", statementText: "" }])} type="button">添加题目</button><button className="primary-action" disabled={importing} type="submit">保存手动比赛</button></div></form></details>
       {failed ? <section className="empty-state" role="alert"><h2>比赛数据暂不可用</h2><p>无法读取本地系统事实，任何导入状态都没有改变。</p></section> : null}
       {items?.length === 0 ? <section className="empty-state"><h2>尚未导入比赛</h2><p>请输入完整的 Codeforces 比赛网址，例如 https://codeforces.com/contest/1979。</p></section> : null}
       {items?.length ? <section className="content-panel" aria-label="已导入比赛"><button className="secondary-action" onClick={() => setShowArchived((current) => !current)} type="button">{showArchived ? "查看进行中的比赛" : "查看已归档比赛"}</button><ul className="detail-list">{items.filter((item) => item.archived === showArchived).map((item) => <li key={item.contestId}><button className="list-link" onClick={() => navigate(`/contests/${item.contestId}`)} type="button"><strong>{item.title}</strong><span>Codeforces {item.contestId} · {item.problemCount} 道题 · {item.archived ? "已归档" : item.importStatus === "complete" ? "导入完整" : `${item.missingSnapshotCount} 道题面缺失`}</span></button>{!item.archived && item.importStatus === "incomplete" ? <button className="secondary-action" disabled={importing} onClick={() => retryMissing(item.contestId)} type="button">重试缺失题面</button> : null}</li>)}</ul></section> : null}
@@ -3623,13 +3623,14 @@ function reviewHelpConsequence(consequence: ReviewHelpItemDto["consequence"]): s
 
 function sanitizeStatementForRender(html: string, assetUrls: ReadonlyMap<string, string>): string {
   const document = new DOMParser().parseFromString(html, "text/html");
-  const allowedTags = new Set(["DIV", "P", "SPAN", "H1", "H2", "H3", "H4", "PRE", "CODE", "UL", "OL", "LI", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "BR", "STRONG", "B", "EM", "I", "SUP", "SUB", "A", "IMG", "HR"]);
+  const allowedTags = new Set(["DIV", "P", "SPAN", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "CODE", "BLOCKQUOTE", "UL", "OL", "LI", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "BR", "STRONG", "B", "EM", "I", "DEL", "SUP", "SUB", "A", "IMG", "HR"]);
   for (const element of Array.from(document.body.querySelectorAll("*"))) {
     if (!allowedTags.has(element.tagName)) {
       element.replaceWith(...Array.from(element.childNodes));
       continue;
     }
     for (const attribute of Array.from(element.attributes)) {
+      if (element.tagName === "OL" && attribute.name === "start") continue;
       if (!["class", "title", "alt", "href", "src"].includes(attribute.name.toLowerCase())) {
         element.removeAttribute(attribute.name);
       }
@@ -3649,12 +3650,6 @@ function sanitizeStatementForRender(html: string, assetUrls: ReadonlyMap<string,
       element.rel = "noreferrer noopener";
     }
   }
-  renderCodeforcesMath(document);
-  return document.body.innerHTML;
-}
-
-function renderNoteContent(html: string): string {
-  const document = new DOMParser().parseFromString(sanitizeStatementForRender(html, new Map()), "text/html");
   for (const formula of document.querySelectorAll(".math-inline, .math-display")) {
     if (formula.closest("pre, code")) continue;
     formula.innerHTML = katex.renderToString(formula.textContent ?? "", {
@@ -3662,6 +3657,12 @@ function renderNoteContent(html: string): string {
       strict: "ignore", throwOnError: false, trust: false,
     });
   }
+  renderCodeforcesMath(document);
+  return document.body.innerHTML;
+}
+
+function renderNoteContent(html: string): string {
+  const document = new DOMParser().parseFromString(sanitizeStatementForRender(html, new Map()), "text/html");
   renderCodeforcesMath(document, true);
   return document.body.innerHTML;
 }

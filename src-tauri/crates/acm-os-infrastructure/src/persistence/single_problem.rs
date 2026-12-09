@@ -1,4 +1,4 @@
-use super::DatabaseRuntime;
+use super::{project_statement_html, DatabaseRuntime, MANUAL_STATEMENT_MARKDOWN_SQL};
 use acm_os_application::single_problem::{IndependentProblemItem, SingleProblemDraft, SingleProblemError, SingleProblemPort};
 
 impl SingleProblemPort for DatabaseRuntime {
@@ -45,14 +45,14 @@ impl SingleProblemPort for DatabaseRuntime {
 
     async fn independent_problems(&self) -> Result<Vec<IndependentProblemItem>, SingleProblemError> {
         let pool = self._pool.as_ref().ok_or(SingleProblemError::Unavailable)?;
-        let rows: Vec<(i64, String, String, Option<i64>, bool, String, Option<String>)> = sqlx::query_as(
-            "SELECT p.id, p.title, p.source_url, p.rating, EXISTS(SELECT 1 FROM problem_statement_snapshots s WHERE s.problem_id = p.id), p.created_at_utc, ss.sanitized_html \
+        let rows: Vec<(i64, String, String, Option<i64>, bool, String, Option<String>, Option<String>)> = sqlx::query_as(
+            sqlx::AssertSqlSafe(format!("SELECT p.id, p.title, p.source_url, p.rating, EXISTS(SELECT 1 FROM problem_statement_snapshots s WHERE s.problem_id = p.id), p.created_at_utc, ss.sanitized_html, {MANUAL_STATEMENT_MARKDOWN_SQL} \
              FROM problems p JOIN problem_library_items li ON li.problem_id = p.id LEFT JOIN problem_statement_snapshots ss ON ss.problem_id = p.id \
              WHERE p.deleted_at_utc IS NULL AND NOT EXISTS(SELECT 1 FROM problem_external_identities pi WHERE pi.problem_id = p.id AND pi.platform = 'codeforces') \
-             ORDER BY li.added_at_utc DESC, p.id DESC")
+             ORDER BY li.added_at_utc DESC, p.id DESC")))
             .fetch_all(pool).await.map_err(|_| SingleProblemError::Unavailable)?;
-        rows.into_iter().map(|(problem_id, title, source_url, rating, has_statement_snapshot, imported_at_utc, statement_html)| Ok(IndependentProblemItem {
-            imported_at_utc, statement_html, problem_id, title, source_url, rating: rating.map(u32::try_from).transpose().map_err(|_| SingleProblemError::Unavailable)?, has_statement_snapshot
+        rows.into_iter().map(|(problem_id, title, source_url, rating, has_statement_snapshot, imported_at_utc, statement_html, manual_markdown)| Ok(IndependentProblemItem {
+            imported_at_utc, statement_html: statement_html.map(|html| project_statement_html(html, manual_markdown)), problem_id, title, source_url, rating: rating.map(u32::try_from).transpose().map_err(|_| SingleProblemError::Unavailable)?, has_statement_snapshot
         })).collect()
     }
 }

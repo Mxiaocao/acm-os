@@ -70,6 +70,15 @@ const STARTUP_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const STARTUP_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 const DATABASE_RESTORE_ROLLBACK_SUFFIX: &str = ".restore-rollback";
 const DATABASE_RESTORE_INTENT_FILENAME: &str = "restore-intent.json";
+// The existing manual capture wrapper distinguishes raw text from downloaded HTML.
+const MANUAL_STATEMENT_MARKDOWN_SQL: &str = r#"CASE WHEN ss.sanitized_html GLOB '<div class="problem-statement manual-statement"><p>*' THEN ss.source_html END"#;
+
+fn project_statement_html(sanitized_html: String, manual_markdown: Option<String>) -> String {
+    match manual_markdown {
+        Some(markdown) => crate::markdown::render_manual_statement(&markdown),
+        None => sanitized_html,
+    }
+}
 
 type SqliteColumnContract = (i64, String, String, i64, Option<String>, i64, i64);
 
@@ -4422,14 +4431,15 @@ impl ReviewAttemptPort for DatabaseRuntime {
             String,
             String,
             String,
+            Option<String>,
         )> = sqlx::query_as(
-            "SELECT ra.id, ra.problem_id, ra.attempt_type, \
+            sqlx::AssertSqlSafe(format!("SELECT ra.id, ra.problem_id, ra.attempt_type, \
                     ra.scheduled_due_local_date, ra.started_early, ra.judgement_rule_version, \
-                    ra.started_at_utc, p.title, p.source_url, ss.sanitized_html \
+                    ra.started_at_utc, p.title, p.source_url, ss.sanitized_html, {MANUAL_STATEMENT_MARKDOWN_SQL} \
              FROM review_attempts ra \
              JOIN problems p ON p.id = ra.problem_id \
              JOIN problem_statement_snapshots ss ON ss.problem_id = p.id \
-             WHERE ra.id = ?1 AND ra.attempt_status = 'in_progress'",
+             WHERE ra.id = ?1 AND ra.attempt_status = 'in_progress'")),
         )
         .bind(attempt_id)
         .fetch_optional(
@@ -4450,6 +4460,7 @@ impl ReviewAttemptPort for DatabaseRuntime {
             title,
             source_url,
             statement_sanitized_html,
+            manual_markdown,
         ) = row.ok_or(ReviewAttemptError::AttemptNotFound)?;
         let attempt = canonical_review_attempt_from_row(
             problem_id,
@@ -4471,7 +4482,7 @@ impl ReviewAttemptPort for DatabaseRuntime {
             attempt,
             title,
             source_url,
-            statement_sanitized_html,
+            statement_sanitized_html: project_statement_html(statement_sanitized_html, manual_markdown),
             statement_assets,
         })
     }
@@ -8057,17 +8068,18 @@ impl DatabaseRuntime {
             Option<i64>,
             String,
             Option<String>,
+            Option<String>,
             String,
             Option<String>,
             Option<String>,
             Option<String>,
         )> = sqlx::query_as(
-            "SELECT p.title, p.rating, p.source_url, ss.sanitized_html, p.identity_type, \
+            sqlx::AssertSqlSafe(format!("SELECT p.title, p.rating, p.source_url, ss.sanitized_html, {MANUAL_STATEMENT_MARKDOWN_SQL}, p.identity_type, \
                     fb.vault_relative_path, fb.content_digest, fb.windows_file_key \
              FROM problems p \
              LEFT JOIN problem_statement_snapshots ss ON ss.problem_id = p.id \
              LEFT JOIN file_bindings fb ON fb.problem_id = p.id \
-             WHERE p.id = ?1",
+             WHERE p.id = ?1")),
         )
         .bind(problem_id)
         .fetch_optional(
@@ -8081,6 +8093,7 @@ impl DatabaseRuntime {
             rating,
             source_url,
             sanitized_html,
+            manual_markdown,
             identity_type,
             relative_path,
             digest,
@@ -8126,7 +8139,9 @@ impl DatabaseRuntime {
             rating: rating.map(|value| value as u32),
             source_url,
             statement: match sanitized_html {
-                Some(sanitized_html) => StatementReadState::Ready { sanitized_html },
+                Some(sanitized_html) => StatementReadState::Ready {
+                    sanitized_html: project_statement_html(sanitized_html, manual_markdown),
+                },
                 None => StatementReadState::Pending,
             },
             identity_type,
@@ -8332,26 +8347,26 @@ impl ContestReadPort for DatabaseRuntime {
     async fn list_lightweight_problems(
         &self,
     ) -> Result<Vec<LightweightProblemItem>, ContestReadError> {
-        let rows: Vec<(String, String, String, Option<i64>, i64, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT identities.external_contest_key, identities.external_problem_key, p.title, p.rating, \
+        let rows: Vec<(String, String, String, Option<i64>, i64, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            sqlx::AssertSqlSafe(format!("SELECT identities.external_contest_key, identities.external_problem_key, p.title, p.rating, \
                     EXISTS(SELECT 1 FROM problem_statement_snapshots ss WHERE ss.problem_id = p.id), \
-                    p.identity_type, p.created_at_utc, ss.sanitized_html \
+                    p.identity_type, p.created_at_utc, ss.sanitized_html, {MANUAL_STATEMENT_MARKDOWN_SQL} \
              FROM problems p JOIN problem_external_identities identities \
                ON identities.problem_id = p.id AND identities.platform = 'codeforces' \
              LEFT JOIN problem_statement_snapshots ss ON ss.problem_id = p.id \
              WHERE p.deleted_at_utc IS NULL AND EXISTS(SELECT 1 FROM problem_library_items li WHERE li.problem_id = p.id) \
                AND identities.rowid = (SELECT MIN(pi.rowid) FROM problem_external_identities pi WHERE pi.problem_id = p.id AND pi.platform = 'codeforces') \
-             ORDER BY identities.external_contest_key DESC, identities.external_problem_key ASC",
+             ORDER BY identities.external_contest_key DESC, identities.external_problem_key ASC")),
         )
         .fetch_all(self.contest_pool().map_err(|_| ContestReadError::Unavailable)?)
         .await
         .map_err(|_| ContestReadError::Unavailable)?;
         rows.into_iter()
             .map(
-                |(contest_id, index, title, rating, snapshot, identity_type, imported_at_utc, statement_html)| {
+                |(contest_id, index, title, rating, snapshot, identity_type, imported_at_utc, statement_html, manual_markdown)| {
                     Ok(LightweightProblemItem {
                         imported_at_utc: Some(imported_at_utc),
-                        statement_html,
+                        statement_html: statement_html.map(|html| project_statement_html(html, manual_markdown)),
                         problem: acm_os_domain::CodeforcesProblemIdentity::new(
                             parse_codeforces_contest_identity(&contest_id)
                                 .map_err(|_| ContestReadError::Unavailable)?,
@@ -17208,7 +17223,8 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let runtime = start_database(directory.path()).await;
         let (_vault, _problems, _knowledge) = configure_temporary_workspace(&runtime, &directory).await;
-        let mut draft = SingleProblemDraft::manual("Book exercise", "", "018f0d8e-4a5b-7c6d-8e9f-0123456789ab", Some(1400), "<script>bad()</script>\nFind x").unwrap();
+        let markdown = "## Find x\n\n- Compute \\(x^2\\).\n\n<script>bad()</script>\n\n[unsafe](javascript:alert(1))";
+        let mut draft = SingleProblemDraft::manual("Book exercise", "", "018f0d8e-4a5b-7c6d-8e9f-0123456789ab", Some(1400), markdown).unwrap();
         let id = runtime.import_single_problem(&draft).await.unwrap();
         let imported: String = sqlx::query_scalar("SELECT created_at_utc FROM problems WHERE id = ?1").bind(id).fetch_one(runtime._pool.as_ref().unwrap()).await.unwrap();
         draft.title = "Do not overwrite existing metadata".into();
@@ -17219,13 +17235,19 @@ mod tests {
         assert_eq!(listed[0].problem_id, id);
         assert_eq!(listed[0].title, "Book exercise");
         assert_eq!(listed[0].imported_at_utc, imported);
-        assert!(listed[0].statement_html.as_ref().unwrap().contains("Find x"));
+        assert!(listed[0].statement_html.as_ref().unwrap().contains("<h2>Find x</h2>"));
         let detail = runtime.canonical_problem_detail(&id.to_string()).await.unwrap();
         match detail.statement { acm_os_application::StatementReadState::Ready {sanitized_html} => {
             assert!(sanitized_html.contains("&lt;script&gt;"));
+            assert!(sanitized_html.contains("<li>Compute <span class=\"math math-inline\">x^2</span>."));
+            assert!(sanitized_html.contains("<a href=\"#\">unsafe</a>"));
             assert!(!sanitized_html.contains("Do not overwrite"));
         }, _ => panic!("statement must be ready") }
         let pool = runtime._pool.as_ref().unwrap();
+        let stored: (String, String) = sqlx::query_as("SELECT source_html, sanitized_html FROM problem_statement_snapshots WHERE problem_id = ?1")
+            .bind(id).fetch_one(pool).await.unwrap();
+        assert_eq!(stored.0, markdown);
+        assert!(stored.1.contains("## Find x"));
         let contest_rows: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM contests) + (SELECT COUNT(*) FROM contest_problems) + (SELECT COUNT(*) FROM contest_external_identities)").fetch_one(pool).await.unwrap();
         assert_eq!(contest_rows, 0, "no contest scaffold created");
         let changes = ProblemUpdate::validated("Updated book title", &listed[0].source_url, None).unwrap();
@@ -24309,7 +24331,7 @@ mod tests {
             index: "A".to_owned(),
             title: "Manual A".to_owned(),
             source_url: "https://codeforces.com/contest/1979/problem/A".to_owned(),
-            statement_text: "first <unsafe>".to_owned(),
+            statement_text: "## 题意\n\nfirst <unsafe>\n\nCompute $$$x^2$$$.\n\n$$$x^2=4$$$\n\n| Input | Output |\n| --- | --- |\n| 2 | 4 |\n\n```text\n$$$sample$$$\n```".to_owned(),
         };
         let first = acm_os_application::build_manual_codeforces_contest(
             1979,
@@ -24352,6 +24374,11 @@ mod tests {
         match detail.statement {
             StatementReadState::Ready { sanitized_html } => {
                 assert!(sanitized_html.contains("first &lt;unsafe&gt;"));
+                assert!(sanitized_html.contains("<h2>题意</h2>"));
+                assert!(sanitized_html.contains("<table>"));
+                assert!(sanitized_html.contains("Compute <span class=\"math math-inline\">x^2</span>."));
+                assert!(sanitized_html.contains("<span class=\"math math-display\">x^2=4</span>"));
+                assert!(sanitized_html.contains("<pre><code class=\"language-text\">$$$sample$$$"));
                 assert!(!sanitized_html.contains("replacement"));
             }
             _ => panic!("manual snapshot missing"),

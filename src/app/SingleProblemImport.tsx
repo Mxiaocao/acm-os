@@ -79,7 +79,7 @@ export function SingleProblemImport({ onImported }: { onImported: (problemId: st
       <label>实际做题日期<input type="date" required min="1900-01-01" max={today} disabled={locked} value={completionDate} onInput={event => setCompletionDate(event.currentTarget.value)} /></label>
       <p>默认今天，补录时可改为实际做题日期。重复导入保留已有记录；需要纠正时可在学习月历中修改。</p>
       {mode === "manual" ? <><label>难度（可选）<input disabled={locked} inputMode="numeric" onInput={(event) => setRating(event.currentTarget.value)} value={rating} /></label>
-        <label className="single-problem-statement">题面正文<textarea disabled={locked} maxLength={2 * 1024 * 1024} onInput={(event) => setStatement(event.currentTarget.value)} required rows={7} value={statement} /></label></> : null}
+        <label className="single-problem-statement">题面正文（支持 Markdown）<textarea disabled={locked} maxLength={2 * 1024 * 1024} onInput={(event) => setStatement(event.currentTarget.value)} required rows={7} value={statement} /></label></> : null}
       {error ? <p role="alert">{error}</p> : null}
       <div className="action-row"><button className="primary-action" disabled={busy} type="submit">{busy ? "处理中…" : savedId ? "重试刷新" : "导入单题"}</button></div>
     </form>

@@ -4,6 +4,10 @@
 
 ## 1. 当前状态
 
+- 2026-12-09 手动题面快照支持 ChatGPT 常用的 `\(...\)` 行内公式和 `\[...\]` 块公式。渲染使用保存的原文，行内代码与代码块中的符号原样显示。已打开 [题面公式桌面预览](output/statement-markdown-preview/ACM-OS-题面公式预览.exe) 并用示例题面验证。
+
+- 2026-12-09 手动单题和手动比赛的题面快照在题目详情、题库摘要和复习时按 Markdown 展示，包含标题、列表、表格、代码块和 LaTeX。读取既有快照中的原文即可渲染，无需迁移。已打开 [题面 Markdown 桌面预览](output/statement-markdown-preview/ACM-OS-题面Markdown预览.exe)，在独立示例 Vault 实测粘贴、导入与题面展示。本机正式发布仍见下方记录。
+
 - 2026-12-09 已公开发布 [v0.1.6](https://github.com/Mxiaocao/acm-os/releases/tag/v0.1.6) 并在本机原安装路径升级。GitHub 确认为 latest，标签提交为 `2242bf4ed19478451c29ab75d79cb7fb5ef66e48`，安装包、免安装 ZIP 与校验文件的服务器大小和 SHA-256 均已核对。当前 Vault 的结构 43、比赛与分类数据和 15 份 Markdown 已核验。正式版已打开已有比赛的分类与系列编辑表单。升级前备份位于 `D:/Software/app/ACMOS/backups/2026-12-09-before-v0.1.6`。
 
 - 2026-12-09 比赛详情的「设置分类／修改分类」始终显示系列入口，可从该分类的已有系列选择或就地新建后保存，也可只保存分类。比赛页复用相同系列，可与归档年份组合筛选。已打开 [分类与系列桌面预览](output/contest-classification-preview/ACM-OS-分类与系列预览.exe)，在独立示例 Vault 新建并分配「周赛 › 校队训练」，再按分类、系列和 2025 年筛选并重新打开比赛。本轮只构建桌面预览。

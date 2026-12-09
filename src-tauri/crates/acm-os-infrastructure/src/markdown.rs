@@ -1,11 +1,14 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use acm_os_application::{
     KnownMarkdownSection, MarkdownDocumentSection, MarkdownParseWarning, ProblemMarkdownProjection, SolutionRoute,
 };
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 const KNOWN_SECTIONS: [&str; 6] = ["前置知识", "题解", "额外题目", "Hints", "思路", "代码"];
+const MARKDOWN_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_MATH);
 
 #[derive(Debug)]
 struct Heading {
@@ -85,9 +88,130 @@ pub(crate) fn parse_problem_markdown(
 
 fn render_markdown(markdown: &str) -> String {
     let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, Parser::new_ext(markdown,
-        pulldown_cmark::Options::ENABLE_TABLES | pulldown_cmark::Options::ENABLE_STRIKETHROUGH | pulldown_cmark::Options::ENABLE_MATH));
+    pulldown_cmark::html::push_html(&mut html, Parser::new_ext(markdown, MARKDOWN_OPTIONS));
     html
+}
+
+pub(crate) fn render_manual_statement(markdown: &str) -> String {
+    let with_dollar_delimiters = normalize_latex_delimiters(markdown);
+    let markdown = normalize_manual_math(&with_dollar_delimiters);
+    let events = Parser::new_ext(&markdown, MARKDOWN_OPTIONS).filter_map(|event| match event {
+        Event::Html(text) | Event::InlineHtml(text) => Some(Event::Text(text)),
+        Event::SoftBreak => Some(Event::HardBreak),
+        Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
+            let https = dest_url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+            Some(Event::Start(Tag::Link {
+                link_type,
+                dest_url: if https { dest_url } else { "#".into() },
+                title,
+                id,
+            }))
+        }
+        // Manual snapshots have no localized image assets. Keep the Markdown alt text.
+        Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => None,
+        _ => Some(event),
+    });
+    let mut html = String::from("<div class=\"problem-statement manual-statement\">");
+    pulldown_cmark::html::push_html(&mut html, events);
+    html.push_str("</div>");
+    html
+}
+
+fn normalize_latex_delimiters(markdown: &str) -> Cow<'_, str> {
+    if !markdown.contains(r"\(") && !markdown.contains(r"\[") {
+        return Cow::Borrowed(markdown);
+    }
+
+    let bytes = markdown.as_bytes();
+    let mut normalized = String::new();
+    let mut cursor = 0;
+    let mut code_block_end = 0;
+    let mut opening = None;
+
+    for (event, range) in Parser::new_ext(markdown, MARKDOWN_OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => {
+                code_block_end = range.end;
+                opening = None;
+                continue;
+            }
+            Event::Code(_) | Event::Html(_) | Event::InlineHtml(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
+                opening = None;
+                continue;
+            }
+            Event::Text(_) if range.start >= code_block_end && range.start >= cursor => {}
+            _ => continue,
+        }
+
+        // CommonMark excludes the escape backslash from the text event's range.
+        let punctuation = bytes[range.start];
+        let Some(backslash) = range.start.checked_sub(1) else { continue };
+        if !matches!(punctuation, b'(' | b'[' | b')' | b']') || bytes[backslash] != b'\\' {
+            continue;
+        }
+        let slashes = bytes[..range.start].iter().rev().take_while(|&&byte| byte == b'\\').count();
+        if slashes % 2 == 0 {
+            continue;
+        }
+
+        match punctuation {
+            b'(' => opening = Some((backslash, b')')),
+            b'[' => opening = Some((backslash, b']')),
+            _ => {
+                let Some((start, expected)) = opening else { continue };
+                if punctuation != expected {
+                    continue;
+                }
+                opening = None;
+                let formula = markdown[start + 2..backslash].trim();
+                if formula.is_empty() || (punctuation == b')' && formula.contains('\n')) {
+                    continue;
+                }
+                let delimiter = if punctuation == b']' { "$$" } else { "$" };
+                normalized.push_str(&markdown[cursor..start]);
+                normalized.push_str(delimiter);
+                normalized.push_str(formula);
+                normalized.push_str(delimiter);
+                cursor = range.start + 1;
+            }
+        }
+    }
+
+    if cursor == 0 {
+        return Cow::Borrowed(markdown);
+    }
+    normalized.push_str(&markdown[cursor..]);
+    Cow::Owned(normalized)
+}
+
+fn normalize_manual_math(markdown: &str) -> Cow<'_, str> {
+    if !markdown.contains("$$$") {
+        return Cow::Borrowed(markdown);
+    }
+    // Older manually pasted Codeforces statements use triple dollar delimiters.
+    let mut normalized = String::new();
+    let mut cursor = 0;
+    for (event, range) in Parser::new_ext(markdown, MARKDOWN_OPTIONS).into_offset_iter() {
+        let Event::DisplayMath(formula) = event else { continue };
+        let Some(start) = range.start.checked_sub(1) else { continue };
+        if start < cursor || markdown.as_bytes()[start] != b'$' || markdown.as_bytes().get(range.end) != Some(&b'$') {
+            continue;
+        }
+        let end = range.end + 1;
+        let before = markdown[..start].rsplit('\n').next().unwrap_or_default();
+        let after = markdown[end..].split('\n').next().unwrap_or_default();
+        let delimiter = if before.trim().is_empty() && after.trim().is_empty() { "$$" } else { "$" };
+        normalized.push_str(&markdown[cursor..start]);
+        normalized.push_str(delimiter);
+        normalized.push_str(&formula);
+        normalized.push_str(delimiter);
+        cursor = end;
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(markdown);
+    }
+    normalized.push_str(&markdown[cursor..]);
+    Cow::Owned(normalized)
 }
 
 fn introduction<'a>(markdown: &'a str, headings: &[Heading]) -> &'a str {
@@ -301,10 +425,44 @@ pub(crate) fn section_contains_wikilink_item(
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_problem_markdown, prerequisite_targets, review_help_content,
+        parse_problem_markdown, prerequisite_targets, render_manual_statement, review_help_content,
         section_contains_wikilink_item,
     };
     use acm_os_application::MarkdownParseWarning;
+
+    #[test]
+    fn manual_statement_renders_chatgpt_latex_and_preserves_code() {
+        let html = render_manual_statement(r"### 题意
+
+给定 \( a_i < n \)，计算 \(f(x)\) 和 $x^2$。
+
+\[
+\begin{aligned}
+S &= a_1 + a_2 \\
+  &= 3
+\end{aligned}
+\]
+
+`\(literal\)` 和 \\[escaped\\]。
+
+```text
+\[sample\]
+```
+
+    \(indented\)
+
+不完整 \(draft，已完成 \(b\)。");
+
+        assert!(html.contains(r#"<span class="math math-inline">a_i &lt; n</span>"#));
+        assert!(html.contains(r#"<span class="math math-inline">f(x)</span>"#));
+        assert!(html.contains(r#"<span class="math math-inline">x^2</span>"#));
+        assert!(html.contains("class=\"math math-display\">\\begin{aligned}\nS &amp;= a_1 + a_2 \\\\\n  &amp;= 3\n\\end{aligned}</span>"));
+        assert!(html.contains(r"<code>\(literal\)</code> 和 \[escaped\]。"));
+        assert!(html.contains("<pre><code class=\"language-text\">\\[sample\\]\n"));
+        assert!(html.contains("<pre><code>\\(indented\\)\n"));
+        assert!(html.contains(r#"不完整 (draft，已完成 <span class="math math-inline">b</span>。"#));
+        assert_eq!(html.matches("math-display").count(), 1);
+    }
 
     #[test]
     fn parses_known_sections_and_only_direct_solution_routes() {

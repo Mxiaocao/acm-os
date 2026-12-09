@@ -4319,7 +4319,7 @@ test("Single problem import accepts a book exercise without a contest and blocks
     if(command==="lightweight_problems")return[];
     if(command==="import_single_problem"){calls.push(args.input);return new Promise(resolve=>{finish=resolve;});}
     if(command==="statement_assets_by_id")return[];
-    if(command==="lightweight_problem_detail_by_id")return{problemId:"88",externalIdentities:[],title:"My book exercise",rating:null,sourceUrl:"acmos://local-problem/local",statement:{state:"ready",sanitizedHtml:"<p>Find x</p>"},identityType:"lightweight",personalNote:null,lifecycle:lightweightLifecycle};
+    if(command==="lightweight_problem_detail_by_id")return{problemId:"88",externalIdentities:[],title:"My book exercise",rating:null,sourceUrl:"acmos://local-problem/local",statement:{state:"ready",sanitizedHtml:"<div class='problem-statement manual-statement'><h2>Find x</h2><ol start='3'><li>Compute <span class='math-inline'>x^2</span>.</li></ol><span class='math-display'>x^2=4</span><pre><code>$keep_raw$</code></pre></div>"},identityType:"lightweight",personalNote:null,lifecycle:lightweightLifecycle};
     throw new Error('unexpected command '+command);
   },"/problems",false,699,null,()=>independent);
   try {
@@ -4345,6 +4345,11 @@ test("Single problem import accepts a book exercise without a contest and blocks
     assert.equal(view.window.location.pathname,'/problems/id/88');
     assert.match(view.document.body.textContent,/本地录入题目/);
     assert.equal(view.document.querySelector('a[href^="acmos:"]'),null);
+    assert.equal(view.document.querySelector(".manual-statement h2").textContent, "Find x");
+    assert.equal(view.document.querySelector(".manual-statement ol").start, 3);
+    assert.equal(view.document.querySelectorAll(".manual-statement .katex").length, 2);
+    assert.ok(view.document.querySelector(".manual-statement .katex-display"));
+    assert.equal(view.document.querySelector(".manual-statement pre code").textContent, "$keep_raw$");
   }finally{await view.cleanup();}
 });
 
